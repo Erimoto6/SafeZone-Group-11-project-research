@@ -1,7 +1,10 @@
 // One shared connection pool to MySQL. Every query uses "?" placeholders, never string joining,
 // so people cannot sneak SQL in through the app (SQL injection).
 require('dotenv').config({ quiet: true });
+const fs = require('node:fs');
 const mysql = require('mysql2/promise');
+
+const caPath = process.env.DB_SSL_CA_PATH;
 
 const pool = mysql.createPool({
   host: process.env.DB_HOST || '127.0.0.1',
@@ -9,6 +12,11 @@ const pool = mysql.createPool({
   user: process.env.DB_USER || 'safezone_app',
   password: process.env.DB_PASSWORD || '',
   database: process.env.DB_NAME || 'safezone',
+  ssl: caPath ? {
+    ca: fs.readFileSync(caPath, 'utf8'),
+    rejectUnauthorized: true,
+    verifyIdentity: true
+  } : undefined,
   socketPath: process.env.DB_SOCKET || undefined,   // only used for local testing
   waitForConnections: true,
   connectionLimit: 10,
