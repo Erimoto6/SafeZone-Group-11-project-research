@@ -520,9 +520,18 @@ function topbar() {
 }
 
 function sensorCard(k) {
-  const m = METRICS[k]; const lv = S.levels[k];
-  return `<article class="card sensor"><div class="s-head"><span class="ico ico-${k}">${I[m.icon]}</span>${m.label}</div>
-    <div class="s-val">${fmt(k, S.reading[k])}<small>${m.unit}</small></div><span class="chip ${lv}">${LV[lv]}</span></article>`;
+  const m = METRICS[k];
+  const hardware = cur().hardware;
+  const raw = hardware && k === 'co2' && hardware.co2_ppm == null ? hardware.mq135_raw : null;
+  const value = hardware ? hardware[{ temp: 'temperature', hum: 'humidity', co2: 'co2_ppm' }[k]] : S.reading[k];
+  const stale = hardware && Date.now() - Number(hardware.observed_ms) > 120000;
+  const level = hardware ? (value == null || stale ? 'idle' : levelOf(k, Number(value))) : S.levels[k];
+  const label = stale ? 'Stale' : (value == null ? (raw == null ? 'Unavailable' : 'Raw sensor') : LV[level]);
+  const reading = value == null
+    ? (raw == null ? '—' : esc(String(raw)) + '<small>ADC</small>')
+    : fmt(k, Number(value)) + `<small>${m.unit}</small>`;
+  return `<article class="card sensor"><div class="s-head"><span class="ico ico-${k}">${I[m.icon]}</span>${raw == null ? m.label : 'MQ-135'}</div>
+    <div class="s-val">${reading}</div><span class="chip ${level}">${label}</span></article>`;
 }
 
 // control = true only on the Monitoring screen. Everywhere else the card just shows the status.
@@ -631,17 +640,10 @@ function analyticsView() {
     <p class="note">Counts represent logged events and depend on how long each room has been monitored. Select a room to open Monitoring.</p>`;
 }
 
-function hardwareReadingCard(reading) {
-  if (!reading) return '';
+function hardwareReadingStatus(reading) {
   const time = Number(reading.observed_ms);
   const status = Date.now() - time > 120000 ? 'Stale' : 'Live';
-  const value = (key, unit) => reading[key] == null ? '—' : esc(String(reading[key])) + ' ' + unit;
-  return `<div class="card">
-    <p class="section-label">Hardware readings · ${status}</p>
-    <p>Temperature ${value('temperature', '°C')} · Humidity ${value('humidity', '%')}</p>
-    <p>CO₂ ${value('co2_ppm', 'ppm')} · MQ-135 ${value('mq135_raw', 'raw ADC')}</p>
-    <p class="note">Last received reading · ${esc(new Date(time).toLocaleString())}</p>
-  </div>`;
+  return `<div class="live">Hardware · ${status} · ${esc(new Date(time).toLocaleString())}</div>`;
 }
 
 function homeView() {
@@ -649,7 +651,7 @@ function homeView() {
   const head = S.role === 'admin'
     ? `<h2>Welcome, Admin!</h2><p class="sub">Here's the current environment in ${room} and the system status.</p>`
     : `<h2>Classroom Environment</h2><p class="sub">Real-time indoor conditions in ${room}.</p>`;
-  return `${head}${roomBar()}${hardwareReadingCard(cur().hardware)}${liveLine()}${cards()}${FEATURES.fanEnergy?powerCard(true):''}${banner()}${legendCard()}`;
+  return `${head}${roomBar()}${cur().hardware ? hardwareReadingStatus(cur().hardware) : liveLine()}${cards()}${FEATURES.fanEnergy?powerCard(true):''}${cur().hardware ? '' : banner()}${legendCard()}`;
 }
 
 function groupRoomAlerts(alerts, roomId) {
