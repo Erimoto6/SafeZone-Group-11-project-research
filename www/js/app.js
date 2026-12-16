@@ -147,7 +147,7 @@ async function api(path, method = 'GET', body) {
       method, headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...(requestToken ? { Authorization: 'Bearer ' + requestToken } : {}) },
       body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(15000)
     });
-  } catch { throw new Error(navigator.onLine===false?'No network connection. Reconnect to Wi-Fi or mobile data and try again.':'Cannot reach the SafeZone server. Check the backend address and network connection, then try again.'); }
+  } catch { throw new Error(navigator.onLine===false?'No network connection. Reconnect to Wi-Fi or mobile data and try again.':'The connection may be slow. Wait a moment, then try again.'); }
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     if (response.status === 401 && token === requestToken && token && path !== '/auth/change-password') {
