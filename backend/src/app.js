@@ -47,6 +47,7 @@ app.use('/api/rooms', require('./routes/rooms'));
 app.use('/api/settings', require('./routes/settings'));
 app.use('/api/sms-recipients', require('./routes/sms'));
 app.use('/api/alerts', require('./routes/alerts'));
+app.use('/api/iot', require('./routes/iot'));
 app.use('/api/simulation', require('./routes/simulation'));
 
 // Serve the web app and API from one address during development and hosting.

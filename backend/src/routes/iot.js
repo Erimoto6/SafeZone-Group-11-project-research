@@ -1,0 +1,55 @@
+const crypto = require('node:crypto');
+const router = require('express').Router();
+const { pool } = require('../db');
+const { HttpError, wrap } = require('../http');
+
+function digest(value) {
+  return crypto.createHash('sha256').update(value).digest();
+}
+
+function measurement(value, min, max, integer = false) {
+  if (value == null) return null;
+  if (!Number.isFinite(value) || value < min || value > max || (integer && !Number.isInteger(value))) {
+    throw new HttpError(400, 'Invalid sensor value.');
+  }
+  return value;
+}
+
+router.post('/readings', wrap(async (req, res) => {
+  const key = process.env.HARDWARE_FORWARD_KEY;
+  if (!key || key.length < 32) throw new HttpError(503, 'Hardware forwarding is disabled.');
+  if (!crypto.timingSafeEqual(digest(req.get('X-Device-Key') || ''), digest(key))) {
+    throw new HttpError(401, 'Invalid device key.');
+  }
+
+  const reading = req.body || {};
+  if (reading.device_id !== 'SZ-ROOM101') throw new HttpError(400, 'Unknown device.');
+  const observedMs = reading.observed_ms;
+  if (!Number.isSafeInteger(observedMs) || observedMs <= 0 || observedMs > Date.now() + 60000) {
+    throw new HttpError(400, 'Invalid reading timestamp.');
+  }
+  const values = [
+    measurement(reading.temperature, -40, 100),
+    measurement(reading.humidity, 0, 100),
+    measurement(reading.co2_ppm, 0, 100000),
+    measurement(reading.mq135_raw, 0, 65535, true)
+  ];
+  if (values.every(value => value === null)) throw new HttpError(400, 'No sensor values.');
+  const [[room]] = await pool.query('SELECT id FROM rooms WHERE room_no = 101');
+  if (!room) throw new HttpError(404, 'Room 101 is missing.');
+
+  await pool.query(
+    `INSERT INTO hardware_latest (room_id, observed_ms, temperature, humidity, co2_ppm, mq135_raw)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON DUPLICATE KEY UPDATE
+       temperature = IF(VALUES(observed_ms) > observed_ms, VALUES(temperature), temperature),
+       humidity = IF(VALUES(observed_ms) > observed_ms, VALUES(humidity), humidity),
+       co2_ppm = IF(VALUES(observed_ms) > observed_ms, VALUES(co2_ppm), co2_ppm),
+       mq135_raw = IF(VALUES(observed_ms) > observed_ms, VALUES(mq135_raw), mq135_raw),
+       observed_ms = GREATEST(observed_ms, VALUES(observed_ms))`,
+    [room.id, observedMs, ...values]
+  );
+  res.json({ ok: true });
+}));
+
+module.exports = router;

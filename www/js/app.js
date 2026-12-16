@@ -373,6 +373,7 @@ function applyShared(shared, alerts) {
       S.rooms.push(room);
     }
     Object.assign(room, { name: state.name, floor: state.floor, lights: state.lights, lightWatts: state.wattsPerLight, fanWatts: state.fanWatts });
+    room.hardware = state.hardware || null;
     room.observed=true;room.updatedAt=state.updatedAt;
     room.reading = state.reading; room.levels = state.levels; room.electricity = state.electricity;
     room.devices = state.devices || []; room.lightsOn = state.lightsOn;
@@ -630,12 +631,25 @@ function analyticsView() {
     <p class="note">Counts represent logged events and depend on how long each room has been monitored. Select a room to open Monitoring.</p>`;
 }
 
+function hardwareReadingCard(reading) {
+  if (!reading) return '';
+  const time = Number(reading.observed_ms);
+  const status = Date.now() - time > 120000 ? 'Stale' : 'Live';
+  const value = (key, unit) => reading[key] == null ? '—' : esc(String(reading[key])) + ' ' + unit;
+  return `<div class="card">
+    <p class="section-label">Hardware readings · ${status}</p>
+    <p>Temperature ${value('temperature', '°C')} · Humidity ${value('humidity', '%')}</p>
+    <p>CO₂ ${value('co2_ppm', 'ppm')} · MQ-135 ${value('mq135_raw', 'raw ADC')}</p>
+    <p class="note">Last received reading · ${esc(new Date(time).toLocaleString())}</p>
+  </div>`;
+}
+
 function homeView() {
   const room = esc(cur().name);
   const head = S.role === 'admin'
     ? `<h2>Welcome, Admin!</h2><p class="sub">Here's the current environment in ${room} and the system status.</p>`
     : `<h2>Classroom Environment</h2><p class="sub">Real-time indoor conditions in ${room}.</p>`;
-  return `${head}${roomBar()}${liveLine()}${cards()}${FEATURES.fanEnergy?powerCard(true):''}${banner()}${legendCard()}`;
+  return `${head}${roomBar()}${hardwareReadingCard(cur().hardware)}${liveLine()}${cards()}${FEATURES.fanEnergy?powerCard(true):''}${banner()}${legendCard()}`;
 }
 
 function groupRoomAlerts(alerts, roomId) {

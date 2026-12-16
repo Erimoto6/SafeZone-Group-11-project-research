@@ -36,6 +36,11 @@ async function read() {
     const [limits] = await conn.query('SELECT metric,warn_value,limit_value FROM thresholds');
     const groups = await inventory.load(conn);
     const [[setting]] = await conn.query("SELECT setting_value FROM settings WHERE setting_key='fan_trigger'");
+    const hardware = new Map();
+    if (process.env.HARDWARE_FORWARD_KEY?.length >= 32) {
+      const [latest] = await conn.query('SELECT * FROM hardware_latest');
+      for (const row of latest) hardware.set(row.room_id, row);
+    }
     return { source: 'simulation',
       thresholds: Object.fromEntries(limits.map(t => [t.metric, { warn: Number(t.warn_value), limit: Number(t.limit_value) }])),
       fanTrigger: setting?.setting_value || 'exceeded', rooms: rows.map(s => ({
@@ -43,6 +48,7 @@ async function read() {
       lights: s.lights, wattsPerLight: s.watts_per_light, fanWatts: s.fan_watts,
       devices: groups.get(s.room_id) || [],
       lightsOn: groups.has(s.room_id) ? inventory.totals(groups.get(s.room_id)).lightsOn : Math.round(s.lights*0.75),
+      hardware: hardware.get(s.room_id) || null,
       reading: { temp: s.temp, hum: s.hum, co2: s.co2 },
       electricity: { lightsKwh: s.lights_kwh, fanKwh: s.fan_kwh, totalKwh: s.fan_kwh, operatingMs: Number(s.operating_ms) },
       levels: { temp: s.temp_level, hum: s.hum_level, co2: s.co2_level },
