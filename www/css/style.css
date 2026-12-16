@@ -628,3 +628,7 @@ input:not([type="checkbox"]):not([type="radio"]):focus-visible,select:focus-visi
 #pw-form [data-form-error]:empty{display:none}
 #pw-form [data-form-error] ul{margin:0;padding-left:18px}
 #pw-form [aria-invalid="true"]{border-color:var(--bad)}
+
+/* Stale hardware readings use the neutral status colors in both themes. */
+.chip.stale{background:var(--idle-bg);color:var(--idle)}
+.dot.stale,.rdot.stale,.live i.stale{background:var(--idle)}

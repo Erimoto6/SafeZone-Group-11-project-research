@@ -425,7 +425,8 @@ async function pollShared() {
    SIMULATOR (replace with real data)
    ===================================================================== */
 const roomBase = r => ({ temp: BASE.temp + r.off.temp, hum: BASE.hum + r.off.hum, co2: BASE.co2 + r.off.co2 });
-const roomLevel = r => ['normal', 'warning', 'exceeded'][Math.max(...KEYS.map(k => RANK[r.levels[k]]))];
+const isHardwareStale = reading => Boolean(reading && Date.now() - Number(reading.observed_ms) > 120000);
+const roomLevel = r => isHardwareStale(r.hardware) ? 'stale' : ['normal', 'warning', 'exceeded'][Math.max(...KEYS.map(k => RANK[r.levels[k]]))];
 const num = (v, d) => (v != null && !isNaN(v)) ? v : d;
 
 // One room = its own readings, alert levels, fan, and power numbers.
@@ -524,8 +525,8 @@ function sensorCard(k) {
   const hardware = cur().hardware;
   const raw = hardware && k === 'co2' && hardware.co2_ppm == null ? hardware.mq135_raw : null;
   const value = hardware ? hardware[{ temp: 'temperature', hum: 'humidity', co2: 'co2_ppm' }[k]] : S.reading[k];
-  const stale = hardware && Date.now() - Number(hardware.observed_ms) > 120000;
-  const level = hardware ? (value == null || stale ? 'idle' : levelOf(k, Number(value))) : S.levels[k];
+  const stale = isHardwareStale(hardware);
+  const level = hardware ? (stale ? 'stale' : value == null ? 'idle' : levelOf(k, Number(value))) : S.levels[k];
   const label = stale ? 'Stale' : (value == null ? (raw == null ? 'Unavailable' : 'Raw sensor') : LV[level]);
   const reading = value == null
     ? (raw == null ? '—' : esc(String(raw)) + '<small>ADC</small>')
@@ -593,6 +594,7 @@ function legendCard() {
     <div class="lg"><i class="dot normal"></i><div><b>Green: Normal</b><span>Readings are within the set limits.</span></div></div>
     <div class="lg"><i class="dot warning"></i><div><b>Yellow: Warning</b><span>Near the limit. SMS delivery is not connected.${warnFan ? ' The exhaust fan turns ON.' : ''}</span></div></div>
     <div class="lg"><i class="dot exceeded"></i><div><b>Red: Danger</b><span>Limit exceeded. SMS delivery is not connected.${warnFan ? ' The exhaust fan stays ON.' : ' The exhaust fan turns ON.'}</span></div></div>
+    <div class="lg"><i class="dot stale"></i><div><b>Gray: Stale</b><span>The last hardware reading is more than two minutes old.</span></div></div>
     <p class="legend-foot">In automatic mode, the exhaust fan turns OFF again when every reading is green.</p></section>`;
 }
 
@@ -642,8 +644,8 @@ function analyticsView() {
 
 function hardwareReadingStatus(reading) {
   const time = Number(reading.observed_ms);
-  const status = Date.now() - time > 120000 ? 'Stale' : 'Live';
-  return `<div class="live">Hardware · ${status} · ${esc(new Date(time).toLocaleString())}</div>`;
+  const status = isHardwareStale(reading) ? 'Stale' : 'Live';
+  return `<div class="live"><i class="dot ${status === 'Stale' ? 'stale' : 'normal'}"></i>Hardware · ${status} · ${esc(new Date(time).toLocaleString())}</div>`;
 }
 
 function homeView() {
@@ -1013,7 +1015,6 @@ function loginView() {
       <button class="btn" type="submit">Log in</button>
     </form>
     <button class="linkbtn" style="margin-top:14px;font-size:13px" data-act="forgot" data-v="admin">Forgot password?</button>
-    <p class="note" style="margin-top:14px">Use an account created on your SafeZone server.</p>
   </div></div>`;
 }
 
