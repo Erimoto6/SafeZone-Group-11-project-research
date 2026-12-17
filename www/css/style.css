@@ -631,4 +631,4 @@ input:not([type="checkbox"]):not([type="radio"]):focus-visible,select:focus-visi
 
 /* Stale hardware readings use the neutral status colors in both themes. */
 .chip.stale{background:var(--idle-bg);color:var(--idle)}
-.dot.stale,.rdot.stale,.live i.stale{background:var(--idle)}
+.dot.stale,.rdot.stale,.rdot.idle,.live i.stale{background:var(--idle)}

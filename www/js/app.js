@@ -426,7 +426,17 @@ async function pollShared() {
    ===================================================================== */
 const roomBase = r => ({ temp: BASE.temp + r.off.temp, hum: BASE.hum + r.off.hum, co2: BASE.co2 + r.off.co2 });
 const isHardwareStale = reading => Boolean(reading && Date.now() - Number(reading.observed_ms) > 120000);
-const roomLevel = r => isHardwareStale(r.hardware) ? 'stale' : ['normal', 'warning', 'exceeded'][Math.max(...KEYS.map(k => RANK[r.levels[k]]))];
+const hardwareField = { temp: 'temperature', hum: 'humidity', co2: 'co2_ppm' };
+const hardwareLevel = (reading, metric) => {
+  if (isHardwareStale(reading)) return 'stale';
+  const value = reading[hardwareField[metric]];
+  return value == null || !Number.isFinite(Number(value)) ? 'idle' : levelOf(metric, Number(value));
+};
+function roomLevel(room) {
+  if (isHardwareStale(room.hardware)) return 'stale';
+  const ranks = KEYS.map(metric => RANK[room.hardware ? hardwareLevel(room.hardware, metric) : room.levels[metric]] ?? -1);
+  return ['normal', 'warning', 'exceeded'][Math.max(...ranks)] || 'idle';
+}
 const num = (v, d) => (v != null && !isNaN(v)) ? v : d;
 
 // One room = its own readings, alert levels, fan, and power numbers.
@@ -524,9 +534,9 @@ function sensorCard(k) {
   const m = METRICS[k];
   const hardware = cur().hardware;
   const raw = hardware && k === 'co2' && hardware.co2_ppm == null ? hardware.mq135_raw : null;
-  const value = hardware ? hardware[{ temp: 'temperature', hum: 'humidity', co2: 'co2_ppm' }[k]] : S.reading[k];
+  const value = hardware ? hardware[hardwareField[k]] : S.reading[k];
   const stale = isHardwareStale(hardware);
-  const level = hardware ? (stale ? 'stale' : value == null ? 'idle' : levelOf(k, Number(value))) : S.levels[k];
+  const level = hardware ? hardwareLevel(hardware, k) : S.levels[k];
   const label = stale ? 'Stale' : (value == null ? (raw == null ? 'Unavailable' : 'Raw sensor') : LV[level]);
   const reading = value == null
     ? (raw == null ? '—' : esc(String(raw)) + '<small>ADC</small>')
