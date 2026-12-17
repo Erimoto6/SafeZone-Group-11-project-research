@@ -59,13 +59,17 @@ async function read() {
     })) };
   });
 }
-async function control({ metric, roomIds, allRooms, fanOn }) {
+function validateControl({ metric, roomIds, allRooms, fanOn }) {
   if (!['temp', 'hum', 'co2', 'reset', 'fan'].includes(metric)) throw new HttpError(400, 'Choose temperature, humidity, CO₂ or reset.');
   if (allRooms !== undefined && typeof allRooms !== 'boolean') throw new HttpError(400, 'allRooms must be true or false.');
   if (metric === 'fan' && typeof fanOn !== 'boolean') throw new HttpError(400, 'fanOn must be true or false.');
   if (!allRooms && (!Array.isArray(roomIds) || !roomIds.length || roomIds.length > 500 || roomIds.some(id => !Number.isSafeInteger(id) || id < 1))) {
     throw new HttpError(400, 'Select at least one valid room.');
   }
+}
+async function control(body) {
+  validateControl(body);
+  const { metric, roomIds, allRooms, fanOn } = body;
   return transaction(async conn => {
     await seed(conn);
     const [rooms] = await conn.query('SELECT id FROM rooms WHERE room_no NOT IN (108,205,210,307,309) ORDER BY id FOR UPDATE');
@@ -120,4 +124,4 @@ function start() {
   timer.unref();
   return () => clearInterval(timer);
 }
-module.exports = { read, control, advance, start };
+module.exports = { read, control, advance, start, validateControl };

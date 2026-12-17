@@ -95,14 +95,13 @@ function createRealtimeClassrooms(database = realtimeDatabase()) {
         return { room, devices: groups };
       });
     },
-    deleteRoom(id) {
-      return mutateRealtime(database, data => {
+    async deleteRoom(id) {
+      await mutateRealtime(database, data => {
         if (classrooms(data.rooms).length <= 1) throw new HttpError(400, 'Keep at least one room.');
         const room = data.rooms?.[id];
         if (!room || !isClassroom(room.floor_no, room.room_no)) throw new HttpError(404, 'Room not found.');
         preserveId(data, 'rooms', id);
-        for (const table of ['device_status','electricity_usage','hardware_latest','reading_hourly',
-          'room_devices','simulation_history','simulation_state']) {
+        for (const table of ['device_status','electricity_usage','hardware_latest','room_devices','simulation_state']) {
           if (!data[table]) continue;
           data[table] = { ...data[table] };
           for (const [key, row] of Object.entries(data[table])) {
@@ -118,6 +117,19 @@ function createRealtimeClassrooms(database = realtimeDatabase()) {
         delete data.rooms[id];
         return true;
       });
+      for (const name of ['reading_hourly','simulation_history']) {
+        try {
+          const ref = database.ref(name);
+          const rows = await ref.orderByChild('room_id').equalTo(id).get();
+          const updates = {};
+          rows.forEach(row => { updates[row.key] = null; });
+          if (Object.keys(updates).length) await ref.update(updates);
+        } catch (error) {
+          // The room and its activity are already inaccessible. Retention cleanup still removes simulation history.
+          console.error('Could not remove saved room history:', error.message);
+        }
+      }
+      return true;
     },
     async readSettings() {
       return settingsSummary(await readCollections(['thresholds', 'settings', 'rooms', 'sms_recipients']));

@@ -18,9 +18,21 @@ function realtimeDatabase() {
   return database;
 }
 
-async function findRoom101() {
-  const rooms = await realtimeDatabase().ref('rooms').get();
+async function findRoom101(database = realtimeDatabase()) {
+  const rooms = await database.ref('rooms').get();
   return Object.values(rooms.val() || {}).find(room => room.room_no === 101);
 }
 
-module.exports = { realtimeDatabase, findRoom101 };
+// Keep high-volume history outside the subtree used by account and room transactions.
+function runtimeDatabase(database = realtimeDatabase()) {
+  const core = database.ref('core');
+  return {
+    ref(path) {
+      if (!path) return core;
+      if (['simulation_history', 'reading_hourly'].includes(path)) return database.ref(path);
+      return core.child(path);
+    }
+  };
+}
+
+module.exports = { realtimeDatabase, runtimeDatabase, findRoom101 };

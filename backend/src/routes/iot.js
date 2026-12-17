@@ -35,15 +35,16 @@ router.post('/readings', wrap(async (req, res) => {
     measurement(reading.mq135_raw, 0, 65535, true)
   ];
   if (values.every(value => value === null)) throw new HttpError(400, 'No sensor values.');
-  if (process.env.HARDWARE_DATABASE === 'realtime') {
+  if (req.app?.locals.realtimeDatabase || process.env.HARDWARE_DATABASE === 'realtime') {
     const { realtimeDatabase, findRoom101 } = require('../realtime-database');
-    const room = await findRoom101();
+    const database = req.app?.locals.realtimeDatabase || realtimeDatabase();
+    const room = await findRoom101(database);
     if (!room) throw new HttpError(404, 'Room 101 is missing.');
     const [temperature, humidity, co2_ppm, mq135_raw] = values;
     const latest = {
       room_id: room.id, observed_ms: observedMs, temperature, humidity, co2_ppm, mq135_raw
     };
-    await realtimeDatabase().ref('hardware_latest').child(String(room.id)).transaction(current =>
+    await database.ref('hardware_latest').child(String(room.id)).transaction(current =>
       current && Number(current.observed_ms) >= observedMs ? undefined : latest
     );
     return res.json({ ok: true });

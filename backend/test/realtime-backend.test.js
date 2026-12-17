@@ -1,0 +1,99 @@
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const { once } = require('node:events');
+const bcrypt = require('bcryptjs');
+
+process.env.DB_DRIVER = 'realtime';
+process.env.JWT_SECRET = 'safezone-realtime-integration-fixture-secret';
+process.env.HARDWARE_FORWARD_KEY = 'safezone-realtime-integration-fixture-device-key';
+process.env.RATE_LIMIT = 'off';
+
+const startTime = Date.now() - 3000;
+const state = {
+  users: { 1: { id: 1, username: 'admin', role: 'admin', is_active: 1, token_version: 0,
+    password_hash: bcrypt.hashSync('fixture-password', 4) } },
+  rooms: { 1: { id: 1, room_no: 101, floor_no: 1, vent_mode: 'auto', lights: 0, fan_watts: '40', watts_per_light: '18' } },
+  thresholds: Object.fromEntries(Object.entries({ temp: [30,35], hum: [65,75], co2: [1000,1200] })
+    .map(([metric,[warn_value,limit_value]]) => [metric, {metric,warn_value,limit_value}])),
+  simulation_state: { 1: { room_id: 1, temp: 29, hum: 58, co2: 827, scenario: 'temp',
+    start_value: 29, fan_on: 0, temp_level: 'normal', hum_level: 'normal', co2_level: 'normal',
+    last_step_at: new Date(startTime).toISOString() } }
+};
+
+const snapshot = value => ({ val: () => structuredClone(value ?? null), exists: () => value != null });
+function ref(path = '', filters = {}) {
+  const keys = path.split('/').filter(Boolean);
+  const read = () => keys.reduce((node, key) => node?.[key], state);
+  return {
+    child: key => ref(`${path}/${key}`),
+    limitToFirst: n => ref(path, { ...filters, limit: n }),
+    orderByChild: key => ref(path, { ...filters, column: key }),
+    equalTo: value => ref(path, { ...filters, equal: value }),
+    async get() {
+      const value = read();
+      if (!filters.limit && !filters.column) return snapshot(value);
+      return snapshot(Object.fromEntries(Object.entries(value || {})
+        .filter(([, row]) => !filters.column || row[filters.column] === filters.equal)
+        .slice(0, filters.limit)));
+    },
+    async transaction(change) {
+      const next = change(structuredClone(read() ?? null));
+      if (next !== undefined) {
+        if (keys.length) {
+          const parent = keys.slice(0,-1).reduce((node,key) => node[key] ||= {}, state);
+          parent[keys.at(-1)] = next;
+        } else {
+          for (const key of Object.keys(state)) delete state[key];
+          Object.assign(state, next);
+        }
+      }
+      return { committed: next !== undefined, snapshot: snapshot(read()) };
+    }
+  };
+}
+
+require('../src/realtime-database').runtimeDatabase = () => ({ ref });
+const { pool } = require('../src/db');
+pool.query = pool.getConnection = () => assert.fail('Realtime mode queried SQL');
+const app = require('../src/app');
+
+test('Realtime Database mode signs in, updates simulation and shows a live hardware reading without SQL', async () => {
+  const server = app.listen(0,'127.0.0.1');
+  try {
+    await once(server,'listening');
+    const url = 'http://127.0.0.1:' + server.address().port;
+    const send = (path, method, body, headers = {}) => fetch(url + path, {
+      method, headers: { 'Content-Type':'application/json', ...headers },
+      body: body === undefined ? undefined : JSON.stringify(body)
+    });
+    const health = await send('/api/health','GET');
+    assert.equal(health.status,200);
+    assert.equal((await health.json()).databaseDriver,'realtime');
+    const login = await send('/api/auth/login','POST',{ identifier:'admin', password:'fixture-password', as:'admin' });
+    assert.equal(login.status,200);
+    const { token } = await login.json();
+    const auth = { Authorization: 'Bearer ' + token };
+    assert.equal((await send('/api/auth/me','GET',undefined,auth)).status,200);
+    assert.equal((await send('/api/rooms','GET',undefined,auth)).status,200);
+    assert.equal((await send('/api/settings','GET',undefined,auth)).status,200);
+    const now = Date.now();
+    await app.locals.simulation.advance(now, startTime);
+    await app.locals.simulation.advance(now, startTime);
+    assert.ok(state.simulation_state[1].temp > 29);
+    assert.equal(state.electricity_usage[1]._step_ms, now);
+    assert.equal(Object.values(state.simulation_history)[0].samples,1);
+    assert.equal(state.simulation_state[1].pending,undefined);
+    const hardware = await send('/api/iot/readings','POST',
+      { device_id:'SZ-ROOM101', observed_ms:now, temperature:30.5, humidity:69, co2_ppm:556 },
+      { 'X-Device-Key':process.env.HARDWARE_FORWARD_KEY });
+    assert.equal(hardware.status,200);
+    const simulation = await (await send('/api/simulation','GET',undefined,auth)).json();
+    assert.equal(simulation.rooms[0].hardware.co2_ppm,556);
+    assert.equal((await send('/api/simulation','POST',{ metric:'fan', fanOn:true, roomIds:[1] },auth)).status,200);
+    assert.equal(state.rooms[1].vent_mode,'manual');
+    await app.locals.simulation.advance(now+2500, startTime);
+    assert.ok(state.electricity_usage[1].fan_kwh > 0);
+  } finally {
+    server.close();
+  }
+});

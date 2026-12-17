@@ -6,6 +6,16 @@ const { pool } = require('./db');
 const { HttpError, wrap } = require('./http');
 
 const app = express();
+if (process.env.DB_DRIVER === 'realtime') {
+  const database = require('./realtime-database').runtimeDatabase();
+  Object.assign(app.locals, {
+    realtimeDatabase: database,
+    accounts: require('./realtime-accounts').createRealtimeAccounts(database),
+    classrooms: require('./realtime-classrooms').createRealtimeClassrooms(database),
+    notifications: require('./realtime-notifications').createRealtimeNotifications(database),
+    simulation: require('./realtime-simulation').createRealtimeSimulation(database)
+  });
+}
 if (process.env.TRUST_PROXY === '1') app.set('trust proxy', 1);   // set this when the API sits behind a hosting proxy
 
 app.use(helmet({ contentSecurityPolicy: { directives: {
@@ -37,8 +47,14 @@ if (process.env.RATE_LIMIT !== 'off') app.use(rateLimit({
 // Open this in the browser to check the API and the database are connected.
 app.get('/api/health', wrap(async (req, res) => {
   try {
-    await pool.query('SELECT 1');
+    if (app.locals.realtimeDatabase) {
+      const room = await app.locals.realtimeDatabase.ref('rooms').limitToFirst(1).get();
+      if (!room.exists()) throw new Error('Import the SafeZone data before using Realtime Database.');
+    } else {
+      await pool.query('SELECT 1');
+    }
     const out = { ok: true, database: 'connected', time: new Date().toISOString(), revision: process.env.RAILWAY_GIT_COMMIT_SHA || null };
+    if (app.locals.realtimeDatabase) out.databaseDriver = 'realtime';
     if (process.env.NODE_ENV !== 'production') out.mail = process.env.SMTP_HOST ? 'smtp' : 'test-mode';   // test-mode = codes are printed in the backend terminal
     res.json(out);
   } catch (e) {

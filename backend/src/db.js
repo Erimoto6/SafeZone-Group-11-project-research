@@ -1,13 +1,18 @@
-// One shared connection pool to MySQL. Every query uses "?" placeholders, never string joining,
-// so people cannot sneak SQL in through the app (SQL injection).
+// SQL pool for legacy deployments. Realtime Database mode does not open a SQL connection.
 require('dotenv').config({ quiet: true });
 const fs = require('node:fs');
 const mysql = require('mysql2/promise');
 
+async function sqlDisabled() {
+  throw new Error('SQL access is disabled while DB_DRIVER=realtime.');
+}
+
 const caPath = process.env.DB_SSL_CA_PATH;
 
 const usePostgres = process.env.DB_DRIVER === 'postgres';
-const pool = usePostgres ? require('./postgres').createPostgresPool({
+const pool = process.env.DB_DRIVER === 'realtime' ? {
+  query: sqlDisabled, getConnection: sqlDisabled, end: async () => {}
+} : usePostgres ? require('./postgres').createPostgresPool({
   host: process.env.DB_SOCKET || process.env.DB_HOST || '127.0.0.1',
   port: Number(process.env.DB_PORT) || 5432,
   user: process.env.DB_USER || 'safezone_app',

@@ -60,7 +60,12 @@ async function main() {
   } finally {
     await source.end();
   }
-  await writeFile(output, JSON.stringify(snapshot), { mode: 0o600, flag: 'wx' });
+  let document = snapshot;
+  if (process.argv.includes('--runtime')) {
+    const { simulation_history, reading_hourly, ...core } = snapshot;
+    document = { core, simulation_history, reading_hourly };
+  }
+  await writeFile(output, JSON.stringify(document), { mode: 0o600, flag: 'wx' });
   console.table(counts);
   console.log(`Private snapshot saved to ${output}`);
 }

@@ -2,22 +2,35 @@
   "rules": {
     ".read": false,
     ".write": false,
-    "users": {
+    "simulation_history": {
       ".indexOn": [
-        "username",
-        "email",
-        "phone"
+        "bucket_ms",
+        "room_id"
       ]
     },
-    "alerts": {
-      ".indexOn": [
-        "room_id",
-        "metric"
-      ]
+    "core": {
+      "users": {
+        ".indexOn": [
+          "username",
+          "email",
+          "phone"
+        ]
+      },
+      "alerts": {
+        ".indexOn": [
+          "room_id",
+          "metric"
+        ]
+      },
+      "alert_archives": {
+        ".indexOn": [
+          "user_id"
+        ]
+      }
     },
-    "alert_archives": {
+    "reading_hourly": {
       ".indexOn": [
-        "user_id"
+        "room_id"
       ]
     }
   }
