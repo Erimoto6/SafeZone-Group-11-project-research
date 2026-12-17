@@ -35,11 +35,10 @@ router.post('/readings', wrap(async (req, res) => {
     measurement(reading.mq135_raw, 0, 65535, true)
   ];
   if (values.every(value => value === null)) throw new HttpError(400, 'No sensor values.');
-  const [[room]] = await pool.query('SELECT id FROM rooms WHERE room_no = 101');
-  if (!room) throw new HttpError(404, 'Room 101 is missing.');
-
   if (process.env.HARDWARE_DATABASE === 'realtime') {
-    const { realtimeDatabase } = require('../realtime-database');
+    const { realtimeDatabase, findRoom101 } = require('../realtime-database');
+    const room = await findRoom101();
+    if (!room) throw new HttpError(404, 'Room 101 is missing.');
     const [temperature, humidity, co2_ppm, mq135_raw] = values;
     const latest = {
       room_id: room.id, observed_ms: observedMs, temperature, humidity, co2_ppm, mq135_raw
@@ -49,6 +48,9 @@ router.post('/readings', wrap(async (req, res) => {
     );
     return res.json({ ok: true });
   }
+
+  const [[room]] = await pool.query('SELECT id FROM rooms WHERE room_no = 101');
+  if (!room) throw new HttpError(404, 'Room 101 is missing.');
 
   await pool.query(
     `INSERT INTO hardware_latest (room_id, observed_ms, temperature, humidity, co2_ppm, mq135_raw)

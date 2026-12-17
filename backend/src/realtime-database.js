@@ -18,4 +18,9 @@ function realtimeDatabase() {
   return database;
 }
 
-module.exports = { realtimeDatabase };
+async function findRoom101() {
+  const rooms = await realtimeDatabase().ref('rooms').get();
+  return Object.values(rooms.val() || {}).find(room => room.room_no === 101);
+}
+
+module.exports = { realtimeDatabase, findRoom101 };
