@@ -17,7 +17,10 @@ async function readSettings() {
   return { thresholds, fanTrigger: s[0] ? s[0].setting_value : 'exceeded', ventMode: m[0].total && Number(m[0].auto_n) === m[0].total ? 'auto' : 'manual', smsEnabledCount: sms.n };
 }
 
-router.get('/', requireAuth, wrap(async (req, res) => res.json(await readSettings())));
+router.get('/', requireAuth, wrap(async (req, res) => {
+  const classrooms = req.app?.locals.classrooms;
+  res.json(await (classrooms ? classrooms.readSettings() : readSettings()));
+}));
 
 router.put('/', requireAdmin, wrap(async (req, res) => {
   const { thresholds, fanTrigger, ventMode } = req.body || {};
@@ -30,6 +33,9 @@ router.put('/', requireAdmin, wrap(async (req, res) => {
   }
   if (fanTrigger != null && !['warning', 'exceeded'].includes(fanTrigger)) throw new HttpError(400, "fanTrigger must be 'warning' or 'exceeded'.");
   if (ventMode != null && !['auto', 'manual'].includes(ventMode)) throw new HttpError(400, "ventMode must be 'auto' or 'manual'.");
+
+  const classrooms = req.app?.locals.classrooms;
+  if (classrooms) return res.json(await classrooms.updateSettings({ thresholds, fanTrigger, ventMode }, req.user.id));
 
   const conn = await pool.getConnection();
   try {

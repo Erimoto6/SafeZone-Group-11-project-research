@@ -1,6 +1,7 @@
 // Minute summaries of actual demo ticks, separate from future hardware data.
 const {pool}=require('./db');
 const {HttpError}=require('./http');
+const {isClassroom}=require('./classrooms');
 const MINUTE=60000,DAY=24*60*MINUTE;
 const RANGES={'6h':{hours:6,step:MINUTE},'24h':{hours:24,step:5*MINUTE},'7d':{hours:168,step:30*MINUTE}};
 let unavailableUntil=0,lastPrune=0;
@@ -25,16 +26,47 @@ async function record(conn,state,now){
   unavailableUntil=now+MINUTE;
  }
 }
-async function read({roomId,metric,range},now=Date.now()){
+async function readRealtime(database, {id, metric, range, from, now, cutoff, step}) {
+ const room=(await database.ref('rooms').child(String(id)).get()).val();
+ if(!room || !isClassroom(room.floor_no,room.room_no))throw new HttpError(404,'Room not found.');
+ const snapshot=await database.ref('simulation_history').orderByKey()
+  .startAt(`${id}_${cutoff}`).endAt(`${id}_${now}`).get();
+ const buckets=new Map();
+ let count=0,total=0,firstAt=Infinity,lastAt=-Infinity,min=Infinity,max=-Infinity;
+ for(const row of Object.values(snapshot.val() || {})){
+  const first=Number(row.first_ms),last=Number(row.last_ms),samples=Number(row.samples);
+  const sum=Number(row[`${metric}_sum`]);
+  const bucket=Math.floor(Number(row.bucket_ms)/step);
+  const point=buckets.get(bucket) || {first:Infinity,sum:0,samples:0};
+  point.first=Math.min(point.first,first);
+  point.sum+=sum;
+  point.samples+=samples;
+  buckets.set(bucket,point);
+  count+=samples;
+  total+=sum;
+  firstAt=Math.min(firstAt,first);
+  lastAt=Math.max(lastAt,last);
+  min=Math.min(min,Number(row[`${metric}_min`]));
+  max=Math.max(max,Number(row[`${metric}_max`]));
+ }
+ const points=[...buckets].sort(([a],[b])=>a-b).map(([,point])=>({
+  at:Math.min(now,Math.max(from,point.first)),value:point.sum/point.samples
+ }));
+ return {source:'simulation',roomId:String(id),metric,range,from,to:now,resolutionMs:step,points,count,
+  firstAt:count?firstAt:null,lastAt:count?lastAt:null,
+  stats:{min:count?min:null,max:count?max:null,avg:count?total/count:null}};
+}
+async function read({roomId,metric,range},now=Date.now(),database){
  const id=Number(roomId),config=typeof range==='string'&&Object.hasOwn(RANGES,range)?RANGES[range]:null;
  if(!Number.isSafeInteger(id)||id<1)throw new HttpError(400,'Choose a valid room.');
  if(!['temp','hum','co2'].includes(metric))throw new HttpError(400,'Choose temperature, humidity or CO₂.');
  if(!config)throw new HttpError(400,'Choose Last 6 hours, Last 24 hours or Last 7 days.');
- const [[room]]=await pool.query('SELECT id FROM rooms WHERE id=? AND room_no NOT IN (108,205,210,307,309)',[id]);
- if(!room)throw new HttpError(404,'Room not found.');
  const from=now-config.hours*3600000;
  // Summaries have minute resolution; include the minute containing the window start.
  const cutoff=Math.floor(from/MINUTE)*MINUTE;
+ if(database)return readRealtime(database,{id,metric,range,from,now,cutoff,step:config.step});
+ const [[room]]=await pool.query('SELECT id FROM rooms WHERE id=? AND room_no NOT IN (108,205,210,307,309)',[id]);
+ if(!room)throw new HttpError(404,'Room not found.');
  try {
   const [points]=await pool.query(`SELECT FLOOR(bucket_ms/?) AS bucket,
    MIN(first_ms) AS at,SUM(${metric}_sum)/SUM(samples) AS value,

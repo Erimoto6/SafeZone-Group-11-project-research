@@ -17,6 +17,11 @@ const roomJson = (r, devices = []) => ({
 });
 
 router.get('/', requireAuth, wrap(async (req, res) => {
+  const classrooms = req.app?.locals.classrooms;
+  if (classrooms) {
+    const { rooms, devices } = await classrooms.list();
+    return res.json({ rooms: rooms.map(room => roomJson(room, devices.get(room.id) || [])) });
+  }
   const [rows] = await pool.query('SELECT * FROM rooms WHERE room_no NOT IN (108,205,210,307,309) ORDER BY floor_no, room_no');
   const devices = await inventory.load(pool);
   res.json({ rooms: rows.map(r => roomJson(r, devices.get(r.id) || [])) });

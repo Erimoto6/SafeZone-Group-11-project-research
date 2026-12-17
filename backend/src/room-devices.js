@@ -22,6 +22,9 @@ function validate(devices) {
 const json = d => ({ id:d.id,type:d.device_type === 'esp32' ? 'esp8266' : d.device_type,label:d.device_type === 'esp32' && /esp32/i.test(d.label) ? d.label.replace(/ESP32(?: controller)?/ig, 'NodeMCU V3 ESP8266') : d.label,quantity:d.quantity,activeQuantity:d.active_quantity,wattsPerDevice:d.watts_per_device,fanType:d.fan_type });
 async function load(conn) {
   const [rows] = await conn.query("SELECT * FROM room_devices WHERE device_type <> 'light' ORDER BY room_id,id");
+  return groupDevices(rows);
+}
+function groupDevices(rows) {
   const groups = new Map();
   for (const row of rows) { if (!groups.has(row.room_id)) groups.set(row.room_id,[]); groups.get(row.room_id).push(json(row)); }
   return groups;
@@ -39,4 +42,4 @@ async function replace(conn, roomId, devices) {
   const t=totals(devices);
   await conn.query('UPDATE rooms SET lights=?,watts_per_light=?,fan_watts=? WHERE id=?',[t.lights,t.lights?t.lightWatts/t.lights:18,t.fanWatts,roomId]);
 }
-module.exports = { validate,load,replace,totals };
+module.exports = { validate,load,replace,totals,groupDevices };
