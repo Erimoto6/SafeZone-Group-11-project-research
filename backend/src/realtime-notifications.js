@@ -4,35 +4,9 @@ const { isClassroom } = require('./classrooms');
 
 const records = snapshot => Object.values(snapshot.val() || {});
 
-function allocateId(data, collection) {
-  data._sequences ||= {};
-  const last = Object.keys(data[collection] || {})
-    .reduce((max, key) => Math.max(max, Number(key) || 0), Number(data._sequences[collection]) || 0);
-  data._sequences[collection] = last + 1;
-  return last + 1;
-}
+const { allocateId, preserveId, mutateRealtime } = require('./realtime-mutations');
 
 function createRealtimeNotifications(database = realtimeDatabase()) {
-  async function mutate(change) {
-    let outcome;
-    let failure;
-    const result = await database.ref().transaction(data => {
-      failure = undefined;
-      outcome = undefined;
-      // Firebase may invoke a transaction with a cold local cache before checking the server.
-      if (!data) return data;
-      try {
-        outcome = change(data);
-        return data;
-      } catch (error) {
-        failure = error;
-        return undefined;
-      }
-    }, undefined, false);
-    if (failure) throw failure;
-    if (!result.committed || outcome === undefined) throw new HttpError(503, 'Firebase could not save the change.');
-    return outcome;
-  }
 
   return {
     async listAlerts({ userId, roomId, archived, limit }) {
@@ -79,7 +53,7 @@ function createRealtimeNotifications(database = realtimeDatabase()) {
 
     archiveAlerts(userId, ids, archived) {
       const archivedAt = new Date().toISOString();
-      return mutate(data => {
+      return mutateRealtime(database, data => {
         if (ids.some(id => !data.alerts?.[id])) throw new HttpError(404, 'One or more alerts no longer exist.');
         data.alert_archives ||= {};
         for (const id of ids) {
@@ -93,7 +67,7 @@ function createRealtimeNotifications(database = realtimeDatabase()) {
 
     addAlert(alert) {
       const createdAt = new Date().toISOString();
-      return mutate(data => {
+      return mutateRealtime(database, data => {
         if (alert.room_id != null && !data.rooms?.[alert.room_id]) throw new HttpError(404, 'Room not found.');
         const id = allocateId(data, 'alerts');
         data.alerts ||= {};
@@ -109,7 +83,7 @@ function createRealtimeNotifications(database = realtimeDatabase()) {
 
     saveRecipient(id, edits) {
       const createdAt = new Date().toISOString();
-      return mutate(data => {
+      return mutateRealtime(database, data => {
         data.sms_recipients ||= {};
         const current = id == null ? null : data.sms_recipients[id];
         if (id != null && !current) throw new HttpError(404, 'Recipient not found.');
@@ -125,10 +99,9 @@ function createRealtimeNotifications(database = realtimeDatabase()) {
     },
 
     removeRecipient(id) {
-      return mutate(data => {
+      return mutateRealtime(database, data => {
         if (!data.sms_recipients?.[id]) throw new HttpError(404, 'Recipient not found.');
-        data._sequences ||= {};
-        data._sequences.sms_recipients = Math.max(Number(data._sequences.sms_recipients) || 0, id);
+        preserveId(data, 'sms_recipients', id);
         delete data.sms_recipients[id];
         return true;
       });

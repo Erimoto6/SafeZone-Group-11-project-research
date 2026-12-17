@@ -12,8 +12,8 @@ const DEVICES = ['esp32', 'temp_sensor', 'hum_sensor', 'co2_sensor', 'fan', 'wif
 
 const roomJson = (r, devices = []) => ({
   id: r.id, name: 'Room ' + r.room_no, floor: r.floor_no, roomNo: r.room_no,
-  lights: r.lights, wattsPerLight: r.watts_per_light, fanWatts: r.fan_watts,
-  ventMode: r.vent_mode, deviceId: r.device_id, devices
+  lights: r.lights, wattsPerLight: Number(r.watts_per_light), fanWatts: Number(r.fan_watts),
+  ventMode: r.vent_mode, deviceId: r.device_id ?? null, devices
 });
 
 router.get('/', requireAuth, wrap(async (req, res) => {
@@ -48,6 +48,11 @@ router.post('/', requireAdmin, wrap(async (req, res) => {
     ...(fanWatts ? [{type:'exhaust_fan',label:'Exhaust fan',quantity:1,wattsPerDevice:fanWatts,fanType:'unspecified'}] : [])
   ]);
 
+  const classrooms = req.app?.locals.classrooms;
+  if (classrooms) {
+    const created = await classrooms.createRoom(floor, roomNo, devices, DEVICES);
+    return res.status(201).json({ room: roomJson(created.room, devices) });
+  }
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
@@ -73,6 +78,12 @@ router.patch('/:id', requireAdmin, wrap(async (req, res) => {
   if (!Number.isSafeInteger(id) || id<1) throw new HttpError(400,'Choose a valid room.');
   if (b.ventMode!==undefined && !['auto','manual'].includes(b.ventMode)) throw new HttpError(400,"ventMode must be 'auto' or 'manual'.");
   const devices=b.devices===undefined?null:inventory.validate(b.devices);
+  const classrooms = req.app?.locals.classrooms;
+  if (classrooms) {
+    if (!Object.keys(b).some(k=>['floor','roomNo','ventMode','devices'].includes(k))) throw new HttpError(400,'Choose room information to update.');
+    const updated = await classrooms.updateRoom(id, b, devices);
+    return res.json({ room: roomJson(updated.room, updated.devices) });
+  }
   const conn=await pool.getConnection();
   try {
     await conn.beginTransaction();
@@ -95,6 +106,11 @@ router.patch('/:id', requireAdmin, wrap(async (req, res) => {
 }));
 
 router.delete('/:id', requireAdmin, wrap(async (req, res) => {
+  const classrooms = req.app?.locals.classrooms;
+  if (classrooms) {
+    await classrooms.deleteRoom(Number(req.params.id));
+    return res.json({ ok: true });
+  }
   const conn=await pool.getConnection();
   try {
     await conn.beginTransaction();
