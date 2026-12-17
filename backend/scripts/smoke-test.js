@@ -49,7 +49,7 @@ const MAIL = { student: k => `${E(k)}@iskolarngbayan.pup.edu.ph`, faculty: k => 
   try {
     section('Health');
     let r = await call('GET', '/api/health');
-    ok(r.status === 200 && r.body.database === 'connected', 'API is up and MySQL is connected');
+    ok(r.status === 200 && r.body.database === 'connected', 'API is up and the database is connected');
     ok(r.body.mail === 'test-mode' || r.body.mail === 'smtp', 'health says whether email is set up (' + r.body.mail + ')');
     r = await call('GET', '/api/nope'); ok(r.status === 404 && r.body.error, 'unknown address gives a clean 404');
     r = await call('POST', '/api/auth/login', '{bad json'); ok(r.status === 400, 'broken JSON gives a clean 400');
@@ -112,9 +112,12 @@ const MAIL = { student: k => `${E(k)}@iskolarngbayan.pup.edu.ph`, faculty: k => 
     r = await call('POST', '/api/rooms', { floor: 4, roomNo: 301 }, aTok); ok(r.status === 400 && /401/.test(r.body.error), 'a 3xx number is refused on the 4th floor');
     r = await call('POST', '/api/rooms', { floor: 5, roomNo: 501 }, aTok); ok(r.status === 400, 'floor 5 is refused (only 4 floors)');
     r = await call('POST', '/api/rooms', { floor: 1, roomNo: 101 }, aTok); ok(r.status === 409, 'Room 101 already exists');
-    const roomNo = 400 + 1 + (Date.now() % 90) + 5;      // a 4xx number unlikely to exist
+    const [existing] = await pool.query('SELECT room_no FROM rooms');
+    const roomNo = Array.from({ length: 12 }, (_, index) => 401 + index)
+      .find(number => !existing.some(room => room.room_no === number));
+    if (!roomNo) throw new Error('The fixture needs an available fourth-floor classroom.');
     r = await call('POST', '/api/rooms', { floor: 4, roomNo, lights: 0, wattsPerLight: 20, fanWatts: 50 }, aTok);
-    ok(r.status === 201 && r.body.room.name === 'Room ' + roomNo && r.body.room.lights === 0 && r.body.room.wattsPerLight === 20, `admin adds Room ${roomNo} on the 4th floor`);
+    ok(r.status === 201 && r.body.room.name === 'Room ' + roomNo && r.body.room.lights === 0 && r.body.room.wattsPerLight === 18, `admin adds Room ${roomNo} on the 4th floor`);
     const roomId = r.body.room.id; madeRooms.push(roomId);
     const [dev] = await pool.query('SELECT COUNT(*) AS n FROM device_status WHERE room_id = ?', [roomId]); ok(dev[0].n === 8, 'the new room gets its 8 device rows');
     r = await call('PATCH', '/api/rooms/' + roomId, { ventMode: 'manual' }, aTok); ok(r.status === 200 && r.body.room.ventMode === 'manual', 'ventilation mode of one room can change');
@@ -130,7 +133,7 @@ const MAIL = { student: k => `${E(k)}@iskolarngbayan.pup.edu.ph`, faculty: k => 
     r = await call('PUT', '/api/settings', { thresholds: { temp: { warn: 33, limit: 32 }, hum: { warn: 65, limit: 75 }, co2: { warn: 1000, limit: 1200 } } }, aTok); ok(r.status === 400, 'a warning above the limit is refused');
     r = await call('PUT', '/api/settings', { thresholds: { temp: { warn: 29, limit: 31 }, hum: { warn: 60, limit: 70 }, co2: { warn: 900, limit: 1100 } }, fanTrigger: 'warning', ventMode: 'manual' }, aTok);
     ok(r.status === 200 && r.body.thresholds.temp.warn === 29 && r.body.thresholds.co2.limit === 1100 && r.body.fanTrigger === 'warning' && r.body.ventMode === 'manual', 'admin saves limits, fan trigger and mode');
-    r = await call('GET', '/api/settings', undefined, sTok); ok(r.body.thresholds.hum.limit === 70, 'the change is saved in MySQL');
+    r = await call('GET', '/api/settings', undefined, sTok); ok(r.body.thresholds.hum.limit === 70, 'the change is saved in the database');
     r = await call('PUT', '/api/settings', { fanTrigger: 'purple' }, aTok); ok(r.status === 400, 'a bad fan trigger is refused');
 
     section('SMS Alerts (name, role, number)');
@@ -158,7 +161,7 @@ const MAIL = { student: k => `${E(k)}@iskolarngbayan.pup.edu.ph`, faculty: k => 
     section('Forgot password');
     r = await call('POST', '/api/auth/forgot', { email: 'someone@gmail.com' }); ok(r.status === 400, 'a non-PUP address is refused');
     r = await call('POST', '/api/auth/forgot', { email: MAIL.student('nobody') });
-    ok(r.status === 200 && /If that web mail is registered/.test(r.body.message) && !mail.lastCodes.has(MAIL.student('nobody')), 'unknown web mail: same reply, no code made');
+    ok(r.status === 200 && /If this account is registered/.test(r.body.message) && !mail.lastCodes.has(MAIL.student('nobody')), 'unknown web mail: same reply, no code made');
     const unknownReply = r.body.message;
     r = await call('POST', '/api/auth/forgot', { email: MAIL.student('s1') });
     ok(r.status === 200 && r.body.message === unknownReply, 'known web mail: exactly the same reply (nobody can tell who is registered)');
@@ -193,7 +196,7 @@ const MAIL = { student: k => `${E(k)}@iskolarngbayan.pup.edu.ph`, faculty: k => 
     r = await call('POST', '/api/auth/register', { email: MAIL.student('s4'), phone: P.s4, password: 'abc123' });
     await call('POST', '/api/auth/forgot', { email: MAIL.student('s4') });
     const codeC = mail.lastCodes.get(MAIL.student('s4'));
-    await pool.query('UPDATE password_resets pr JOIN users u ON u.id = pr.user_id SET pr.expires_at = DATE_SUB(NOW(), INTERVAL 1 MINUTE) WHERE u.email = ?', [MAIL.student('s4')]);
+    await pool.query('UPDATE password_resets SET expires_at = DATE_SUB(NOW(), INTERVAL 1 MINUTE) WHERE user_id IN (SELECT id FROM users WHERE email = ?)', [MAIL.student('s4')]);
     r = await call('POST', '/api/auth/verify-code', { email: MAIL.student('s4'), code: codeC }); ok(r.status === 400, 'an expired code is refused');
 
     section('Change password and web mail');

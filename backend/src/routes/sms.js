@@ -38,7 +38,9 @@ router.patch('/:id', wrap(async (req, res) => {
   const p = readPerson(req.body || {}, true);
   if (!Object.keys(p).length) throw new HttpError(400, 'Nothing to change.');
   try {
-    const [r] = await pool.query('UPDATE sms_recipients SET ? WHERE id = ?', [p, Number(req.params.id)]);
+    const fields = Object.keys(p);
+    const assignments = fields.map(field => `${field} = ?`).join(', ');
+    const [r] = await pool.query(`UPDATE sms_recipients SET ${assignments} WHERE id = ?`, [...Object.values(p), Number(req.params.id)]);
     if (!r.affectedRows) throw new HttpError(404, 'Recipient not found.');
   } catch (e) { if (e instanceof HttpError) throw e; dup(e); }
   const [rows] = await pool.query('SELECT * FROM sms_recipients WHERE id = ?', [Number(req.params.id)]);

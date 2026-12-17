@@ -6,7 +6,15 @@ const mysql = require('mysql2/promise');
 
 const caPath = process.env.DB_SSL_CA_PATH;
 
-const pool = mysql.createPool({
+const usePostgres = process.env.DB_DRIVER === 'postgres';
+const pool = usePostgres ? require('./postgres').createPostgresPool({
+  host: process.env.DB_SOCKET || process.env.DB_HOST || '127.0.0.1',
+  port: Number(process.env.DB_PORT) || 5432,
+  user: process.env.DB_USER || 'safezone_app',
+  password: process.env.DB_PASSWORD || '',
+  database: process.env.DB_NAME || 'safezone',
+  ssl: caPath ? { ca: fs.readFileSync(caPath, 'utf8'), rejectUnauthorized: true } : undefined
+}) : mysql.createPool({
   host: process.env.DB_HOST || '127.0.0.1',
   port: Number(process.env.DB_PORT) || 3306,
   user: process.env.DB_USER || 'safezone_app',
