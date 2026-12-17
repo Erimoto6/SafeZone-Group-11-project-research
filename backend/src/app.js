@@ -11,6 +11,11 @@ if (process.env.TRUST_PROXY === '1') app.set('trust proxy', 1);   // set this wh
 app.use(helmet({ contentSecurityPolicy: { directives: {
   'style-src': ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
   'font-src': ["'self'", 'https://fonts.gstatic.com'],
+  'script-src': ["'self'", 'https://www.gstatic.com', 'https://www.googletagmanager.com'],
+  'connect-src': ["'self'", 'https://firebaseinstallations.googleapis.com',
+    'https://firebase.googleapis.com', 'https://*.google-analytics.com', 'https://*.analytics.google.com',
+    'https://www.googletagmanager.com'],
+  'img-src': ["'self'", 'data:', 'https://*.google-analytics.com', 'https://www.googletagmanager.com'],
   'upgrade-insecure-requests': process.env.NODE_ENV === 'production' ? [] : null
 } } }));
 
