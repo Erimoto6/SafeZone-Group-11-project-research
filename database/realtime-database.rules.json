@@ -3,7 +3,22 @@
     ".read": false,
     ".write": false,
     "users": {
-      ".indexOn": ["username", "email", "phone"]
+      ".indexOn": [
+        "username",
+        "email",
+        "phone"
+      ]
+    },
+    "alerts": {
+      ".indexOn": [
+        "room_id",
+        "metric"
+      ]
+    },
+    "alert_archives": {
+      ".indexOn": [
+        "user_id"
+      ]
     }
   }
 }

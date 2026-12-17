@@ -8,7 +8,7 @@ const { requireAdmin } = require('../auth');
 const router = express.Router();
 router.use(requireAdmin);
 
-const personJson = r => ({ id: r.id, name: r.name, role: r.role, phone: r.phone, smsEnabled: !!r.sms_enabled, userId: r.user_id });
+const personJson = r => ({ id: r.id, name: r.name, role: r.role, phone: r.phone, smsEnabled: !!r.sms_enabled, userId: r.user_id ?? null });
 const dup = e => { if (e.code === 'ER_DUP_ENTRY') throw new HttpError(409, 'That number is already in the list.'); throw e; };
 
 function readPerson(b, partial) {
@@ -21,12 +21,20 @@ function readPerson(b, partial) {
 }
 
 router.get('/', wrap(async (req, res) => {
-  const [rows] = await pool.query('SELECT * FROM sms_recipients ORDER BY id');
+  const notifications = req.app?.locals.notifications;
+  const rows = notifications
+    ? await notifications.listRecipients()
+    : (await pool.query('SELECT * FROM sms_recipients ORDER BY id'))[0];
   res.json({ recipients: rows.map(personJson) });
 }));
 
 router.post('/', wrap(async (req, res) => {
   const p = readPerson(req.body || {}, false);
+  const notifications = req.app?.locals.notifications;
+  if (notifications) {
+    const recipient = await notifications.saveRecipient(null, p);
+    return res.status(201).json({ recipient: personJson(recipient) });
+  }
   try {
     const [r] = await pool.query('INSERT INTO sms_recipients (name, role, phone, sms_enabled) VALUES (?, ?, ?, 1)', [p.name, p.role, p.phone]);
     const [rows] = await pool.query('SELECT * FROM sms_recipients WHERE id = ?', [r.insertId]);
@@ -37,6 +45,11 @@ router.post('/', wrap(async (req, res) => {
 router.patch('/:id', wrap(async (req, res) => {
   const p = readPerson(req.body || {}, true);
   if (!Object.keys(p).length) throw new HttpError(400, 'Nothing to change.');
+  const notifications = req.app?.locals.notifications;
+  if (notifications) {
+    const recipient = await notifications.saveRecipient(Number(req.params.id), p);
+    return res.json({ recipient: personJson(recipient) });
+  }
   try {
     const fields = Object.keys(p);
     const assignments = fields.map(field => `${field} = ?`).join(', ');
@@ -48,6 +61,11 @@ router.patch('/:id', wrap(async (req, res) => {
 }));
 
 router.delete('/:id', wrap(async (req, res) => {
+  const notifications = req.app?.locals.notifications;
+  if (notifications) {
+    await notifications.removeRecipient(Number(req.params.id));
+    return res.json({ ok: true });
+  }
   const [r] = await pool.query('DELETE FROM sms_recipients WHERE id = ?', [Number(req.params.id)]);
   if (!r.affectedRows) throw new HttpError(404, 'Recipient not found.');
   res.json({ ok: true });
