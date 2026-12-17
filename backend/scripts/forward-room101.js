@@ -28,6 +28,7 @@ async function forward() {
           co2_ppm: numberOrNull(reading.co2_ppm),
           mq135_raw: numberOrNull(reading.mq135_raw)
         };
+        if (typeof reading.humidifier_on === 'boolean') payload.humidifier_on = reading.humidifier_on;
         const remote = await fetch(endpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'X-Device-Key': key },

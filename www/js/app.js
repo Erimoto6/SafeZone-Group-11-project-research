@@ -556,6 +556,16 @@ function ventCard(control) {
     <div class="s-val">${on ? 'ON' : 'OFF'}</div><p class="s-note fan-count">${(cur().devices || []).filter(d => d.type === 'exhaust_fan').reduce((n,d) => n+d.quantity,0)} exhaust fan(s)</p><div class="fan-card-controls">${foot}</div></article>`;
 }
 
+function humidifierCard(room) {
+  const hardware = room.hardware;
+  const on = hardware?.humidifier_on;
+  const stale = typeof on === 'boolean' && isHardwareStale(hardware);
+  const status = stale ? 'Stale' : on === true ? 'ON' : on === false ? 'OFF' : 'Status unavailable';
+  const style = stale ? 'stale' : on === true ? 'normal' : 'idle';
+  return `<article class="card humidifier-card"><div class="s-head"><span class="ico ico-hum">${I.drop}</span>Mist humidifier</div>
+    <span class="chip ${style}">${status}</span></article>`;
+}
+
 function cards(control = false) { return `<div class="grid2">${sensorCard('temp')}${sensorCard('hum')}${sensorCard('co2')}${ventCard(control)}</div>`; }
 
 function banner() {
@@ -663,7 +673,7 @@ function homeView() {
   const head = S.role === 'admin'
     ? `<h2>Welcome, Admin!</h2><p class="sub">Here's the current environment in ${room} and the system status.</p>`
     : `<h2>Classroom Environment</h2><p class="sub">Real-time indoor conditions in ${room}.</p>`;
-  return `${head}${roomBar()}${cur().hardware ? hardwareReadingStatus(cur().hardware) : liveLine()}${cards()}${FEATURES.fanEnergy?powerCard(true):''}${cur().hardware ? '' : banner()}${legendCard()}`;
+  return `${head}${roomBar()}${cur().hardware ? hardwareReadingStatus(cur().hardware) : liveLine()}${cards()}${humidifierCard(cur())}${FEATURES.fanEnergy?powerCard(true):''}${cur().hardware ? '' : banner()}${legendCard()}`;
 }
 
 function groupRoomAlerts(alerts, roomId) {

@@ -84,11 +84,12 @@ test('Realtime Database mode signs in, updates simulation and shows a live hardw
     assert.equal(Object.values(state.simulation_history)[0].samples,1);
     assert.equal(state.simulation_state[1].pending,undefined);
     const hardware = await send('/api/iot/readings','POST',
-      { device_id:'SZ-ROOM101', observed_ms:now, temperature:30.5, humidity:69, co2_ppm:556 },
+      { device_id:'SZ-ROOM101', observed_ms:now, temperature:30.5, humidity:69, co2_ppm:556, humidifier_on:false },
       { 'X-Device-Key':process.env.HARDWARE_FORWARD_KEY });
     assert.equal(hardware.status,200);
     const simulation = await (await send('/api/simulation','GET',undefined,auth)).json();
     assert.equal(simulation.rooms[0].hardware.co2_ppm,556);
+    assert.equal(simulation.rooms[0].hardware.humidifier_on,false);
     assert.equal((await send('/api/simulation','POST',{ metric:'fan', fanOn:true, roomIds:[1] },auth)).status,200);
     assert.equal(state.rooms[1].vent_mode,'manual');
     await app.locals.simulation.advance(now+2500, startTime);

@@ -28,6 +28,10 @@ router.post('/readings', wrap(async (req, res) => {
   if (!Number.isSafeInteger(observedMs) || observedMs <= 0 || observedMs > Date.now() + 60000) {
     throw new HttpError(400, 'Invalid reading timestamp.');
   }
+  const humidifierOn = reading.humidifier_on;
+  if (humidifierOn != null && typeof humidifierOn !== 'boolean') {
+    throw new HttpError(400, 'Invalid mist humidifier status.');
+  }
   const values = [
     measurement(reading.temperature, -40, 100),
     measurement(reading.humidity, 0, 100),
@@ -42,7 +46,8 @@ router.post('/readings', wrap(async (req, res) => {
     if (!room) throw new HttpError(404, 'Room 101 is missing.');
     const [temperature, humidity, co2_ppm, mq135_raw] = values;
     const latest = {
-      room_id: room.id, observed_ms: observedMs, temperature, humidity, co2_ppm, mq135_raw
+      room_id: room.id, observed_ms: observedMs, temperature, humidity, co2_ppm, mq135_raw,
+      ...(typeof humidifierOn === 'boolean' ? { humidifier_on: humidifierOn } : {})
     };
     await database.ref('hardware_latest').child(String(room.id)).transaction(current =>
       current && Number(current.observed_ms) >= observedMs ? undefined : latest
