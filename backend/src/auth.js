@@ -31,8 +31,10 @@ const requireAuth = wrap(async (req, res, next) => {
   try { p = jwt.verify(token, SECRET, { algorithms: ['HS256'] }); }
   catch (e) { throw new HttpError(401, 'Your session has expired. Please log in again.'); }
   if (p.purpose) throw new HttpError(401, 'Please log in.');                 // a password-reset token is not a login
-  const [rows] = await pool.query('SELECT * FROM users WHERE id = ? AND is_active = 1', [p.sub]);
-  const u = rows[0];
+  const accounts = req.app?.locals.accounts;
+  const u = accounts
+    ? await accounts.findActiveById(p.sub)
+    : (await pool.query('SELECT * FROM users WHERE id = ? AND is_active = 1', [p.sub]))[0][0];
   if (!u || u.token_version !== p.tv) throw new HttpError(401, 'Your session has expired. Please log in again.');
   req.user = u;
   next();

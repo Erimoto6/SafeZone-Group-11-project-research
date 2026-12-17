@@ -80,15 +80,26 @@ router.post('/register-admin', limiter(10, 15), wrap(async (req, res) => {
 router.post('/login', limiter(15, 15), wrap(async (req, res) => {
   const { identifier, password, as } = req.body || {};
   const id = String(identifier == null ? '' : identifier).trim();
-  let rows;
-  if (id.includes('@')) [rows] = await pool.query('SELECT * FROM users WHERE email = ? AND is_active = 1', [v.normEmail(id)]);
-  else if (/^[+\d\s-]+$/.test(id)) [rows] = await pool.query('SELECT * FROM users WHERE phone = ? AND is_active = 1', [v.normPhone(id)]);
-  else [rows] = await pool.query('SELECT * FROM users WHERE username = ? AND is_active = 1', [v.normUsername(id)]);
-  const u = rows[0];
+  const accounts = req.app?.locals.accounts;
+  let column = 'username', value = v.normUsername(id);
+  if (id.includes('@')) {
+    column = 'email';
+    value = v.normEmail(id);
+  } else if (/^[+\d\s-]+$/.test(id)) {
+    column = 'phone';
+    value = v.normPhone(id);
+  }
+  const u = accounts
+    ? await accounts.findActiveByIdentifier(column, value)
+    : (await pool.query(`SELECT * FROM users WHERE ${column} = ? AND is_active = 1`, [value]))[0][0];
   const passwordOk = await bcrypt.compare(String(password == null ? '' : password), u ? u.password_hash : DUMMY_HASH);
   const wrongSide = (as === 'admin' && u && u.role !== 'admin') || (as === 'viewer' && u && u.role !== 'viewer');
   if (!u || !passwordOk || wrongSide) throw new HttpError(401, 'Wrong login details. Check them and try again.');
-  await pool.query('UPDATE users SET last_login_at = NOW() WHERE id = ?', [u.id]);
+  if (accounts) {
+    if (!await accounts.recordLogin(u)) throw new HttpError(401, 'Your account changed. Please sign in again.');
+  } else {
+    await pool.query('UPDATE users SET last_login_at = NOW() WHERE id = ?', [u.id]);
+  }
   res.json({ token: sign(u), user: publicUser(u) });
 }));
 
