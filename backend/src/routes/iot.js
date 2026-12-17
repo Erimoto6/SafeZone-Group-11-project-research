@@ -38,6 +38,18 @@ router.post('/readings', wrap(async (req, res) => {
   const [[room]] = await pool.query('SELECT id FROM rooms WHERE room_no = 101');
   if (!room) throw new HttpError(404, 'Room 101 is missing.');
 
+  if (process.env.HARDWARE_DATABASE === 'realtime') {
+    const { realtimeDatabase } = require('../realtime-database');
+    const [temperature, humidity, co2_ppm, mq135_raw] = values;
+    const latest = {
+      room_id: room.id, observed_ms: observedMs, temperature, humidity, co2_ppm, mq135_raw
+    };
+    await realtimeDatabase().ref('hardware_latest').child(String(room.id)).transaction(current =>
+      current && Number(current.observed_ms) >= observedMs ? undefined : latest
+    );
+    return res.json({ ok: true });
+  }
+
   await pool.query(
     `INSERT INTO hardware_latest (room_id, observed_ms, temperature, humidity, co2_ppm, mq135_raw)
      VALUES (?, ?, ?, ?, ?, ?)

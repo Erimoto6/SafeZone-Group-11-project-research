@@ -28,6 +28,13 @@ async function transaction(fn) {
   } finally { conn.release(); }
 }
 async function read() {
+  const hardwareEnabled = process.env.HARDWARE_FORWARD_KEY?.length >= 32;
+  let realtimeReadings;
+  if (hardwareEnabled && process.env.HARDWARE_DATABASE === 'realtime') {
+    const { realtimeDatabase } = require('./realtime-database');
+    const snapshot = await realtimeDatabase().ref('hardware_latest').get();
+    realtimeReadings = Object.values(snapshot.val() || {});
+  }
   return transaction(async conn => {
     await seed(conn);
     const [rows] = await conn.query(`SELECT s.*, r.vent_mode,r.room_no,r.floor_no,r.lights,r.watts_per_light,r.fan_watts,
@@ -37,8 +44,8 @@ async function read() {
     const groups = await inventory.load(conn);
     const [[setting]] = await conn.query("SELECT setting_value FROM settings WHERE setting_key='fan_trigger'");
     const hardware = new Map();
-    if (process.env.HARDWARE_FORWARD_KEY?.length >= 32) {
-      const [latest] = await conn.query('SELECT * FROM hardware_latest');
+    if (hardwareEnabled) {
+      const latest = realtimeReadings ?? (await conn.query('SELECT * FROM hardware_latest'))[0];
       for (const row of latest) hardware.set(row.room_id, row);
     }
     return { source: 'simulation',
