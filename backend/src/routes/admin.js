@@ -11,9 +11,14 @@ const router = express.Router();
 router.use(requireAdmin);
 
 router.get('/users', wrap(async (req, res) => {
-  const [rows] = await pool.query("SELECT * FROM users WHERE is_active = 1 OR (role = 'viewer' AND email_kind = 'student') ORDER BY role, id");
-  let profiles=[];
-  try { [profiles]=await pool.query('SELECT user_id,course_code,section FROM student_profiles'); } catch(e) {if(e.code!=='ER_NO_SUCH_TABLE')throw e;}
+  const accounts = req.app?.locals.accounts;
+  let rows, profiles = [];
+  if (accounts) {
+    [rows, profiles] = await accounts.list();
+  } else {
+    [rows] = await pool.query("SELECT * FROM users WHERE is_active = 1 OR (role = 'viewer' AND email_kind = 'student') ORDER BY role, id");
+    try { [profiles]=await pool.query('SELECT user_id,course_code,section FROM student_profiles'); } catch(e) {if(e.code!=='ER_NO_SUCH_TABLE')throw e;}
+  }
   const byId=new Map(profiles.map(p=>[p.user_id,p]));
   res.json({
     admins: rows.filter(u => u.role === 'admin').map(publicUser),
@@ -32,17 +37,27 @@ router.post('/users', wrap(async (req, res) => {
   if (!v.validPhone(phone)) throw new HttpError(400, 'Enter a valid Philippine mobile number, like 09XXXXXXXXX.');
   const problem = v.passwordProblem(password);
   if (problem) throw new HttpError(400, problem);
-  const id = await createUser({
+  const details = {
     role: 'admin', username: user, fullName: name, email: v.normEmail(email), kind, phone: v.normPhone(phone),
     passwordHash: await bcrypt.hash(password, 10)
-  });
-  res.status(201).json({ user: publicUser(await getUser(id)) });
+  };
+  const accounts = req.app?.locals.accounts;
+  const created = accounts ? await accounts.create(details) : await getUser(await createUser(details));
+  res.status(201).json({ user: publicUser(created) });
 }));
 
 // Permanently delete a student account and release its registration details.
 router.delete('/users/:id', wrap(async (req, res) => {
   const id=Number(req.params.id);
   if (!Number.isSafeInteger(id) || id<1) throw new HttpError(400,'Choose a valid student account.');
+  const accounts = req.app?.locals.accounts;
+  if (accounts) {
+    await accounts.deleteAccount(id, student => {
+      if (!student) throw new HttpError(404,'Student account not found.');
+      if (student.role !== 'viewer' || student.email_kind !== 'student') throw new HttpError(400,'Only student accounts can be removed here.');
+    });
+    return res.json({ok:true});
+  }
   const conn=await pool.getConnection();
   try {
     await conn.beginTransaction();
@@ -62,6 +77,15 @@ router.delete('/admins/:id', wrap(async (req, res) => {
   if (!isMainAdmin(req.user)) throw new HttpError(403, 'Only the Main Admin can remove admins.');
   const id = Number(req.params.id);
   if (!Number.isSafeInteger(id) || id < 1) throw new HttpError(400, 'Choose a valid admin account.');
+  const accounts = req.app?.locals.accounts;
+  if (accounts) {
+    await accounts.deleteAccount(id, target => {
+      if (!target) throw new HttpError(404, 'Admin account not found.');
+      if (target.role !== 'admin') throw new HttpError(400, 'Only admin accounts can be removed here.');
+      if (isMainAdmin(target) || target.id === req.user.id) throw new HttpError(403, 'The Main Admin account cannot be removed.');
+    });
+    return res.json({ok:true});
+  }
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();

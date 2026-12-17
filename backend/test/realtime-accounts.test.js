@@ -25,7 +25,7 @@ test('Firebase sign-in preserves existing hashes and revokes sessions after acco
               const changed = update(user);
               if (!changed) return { committed: false };
               user = changed;
-              return { committed: true };
+              return { committed: true, snapshot: { exists: () => user != null } };
             }
           };
         },
@@ -61,4 +61,36 @@ test('Firebase sign-in preserves existing hashes and revokes sessions after acco
   } finally {
     server.close();
   }
+});
+
+test('Firebase reset attempts are limited and verified grants can be consumed once', async () => {
+  let data = {
+    users: { 1: { id: 1, username: 'admin', email: 'admin@pup.edu.ph', is_active: 1, token_version: 0 } }
+  };
+  const database = {
+    ref(path) {
+      if (path) return {};
+      return {
+        async transaction(update) {
+          const changed = update(structuredClone(data));
+          if (changed !== undefined) data = changed;
+          return { committed: changed !== undefined };
+        }
+      };
+    }
+  };
+  const accounts = createRealtimeAccounts(database);
+  const identity = { column: 'username', value: 'admin' };
+  await accounts.requestReset(identity, () => 'fixture-code-hash', 600000, 0);
+  for (let attempt = 0; attempt < 5; attempt++) {
+    assert.equal(await accounts.verifyReset(identity, () => false, 5), null);
+  }
+  assert.equal(await accounts.verifyReset(identity, () => true, 5), null);
+  await accounts.requestReset(identity, () => 'second-fixture-code-hash', 600000, 0);
+  const verified = await accounts.verifyReset(identity, () => true, 5);
+  const grant = { sub: 1, rid: verified.id };
+  assert.equal(await accounts.consumeReset(grant, () => true, 'updated-fixture-hash', 600000), true);
+  assert.equal(await accounts.consumeReset(grant, () => true, 'replayed-fixture-hash', 600000), false);
+  assert.equal(data.users[1].password_hash, 'updated-fixture-hash');
+  assert.equal(data.users[1].token_version, 1);
 });

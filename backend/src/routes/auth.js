@@ -13,6 +13,10 @@ const mail = require('../mail');
 const {validateProfile}=require('../student-profile');
 
 const router = express.Router();
+async function register(req, details) {
+  const accounts = req.app?.locals.accounts;
+  return accounts ? accounts.create(details) : getUser(await createUser(details));
+}
 const RESET_MINUTES = 10;     // how long a code works
 const RESET_TRIES = 5;        // guesses allowed per code
 const RESEND_SECONDS = 30;    // wait before another code can be requested
@@ -47,11 +51,11 @@ router.post('/register', limiter(20, 15), wrap(async (req, res) => {
   const problem = v.passwordProblem(password);
   if (problem) throw new HttpError(400, problem);
   const profile=kind==='student'?validateProfile(courseCode,section):null;
-  const id = await createUser({
+  const account = await register(req, {
     profile, role: 'viewer', email: v.normEmail(email), kind, phone: v.normPhone(phone),
     passwordHash: await bcrypt.hash(password, 10)
   });
-  res.status(201).json({ user: publicUser(await getUser(id)) });
+  res.status(201).json({ user: publicUser(account) });
 }));
 
 // ---- Admin registration (needs the admin access code) ----
@@ -69,11 +73,11 @@ router.post('/register-admin', limiter(10, 15), wrap(async (req, res) => {
   if (!v.validPhone(phone)) throw new HttpError(400, PHONE_MSG);
   const problem = v.passwordProblem(password);
   if (problem) throw new HttpError(400, problem);
-  const id = await createUser({
+  const account = await register(req, {
     role: 'admin', username: user, fullName: name, email: v.normEmail(email), kind, phone: v.normPhone(phone),
     passwordHash: await bcrypt.hash(password, 10)
   });
-  res.status(201).json({ user: publicUser(await getUser(id)) });
+  res.status(201).json({ user: publicUser(account) });
 }));
 
 // ---- Log in. "identifier" can be a mobile number, a web mail, or an admin username. ----
@@ -107,6 +111,8 @@ router.get('/me', requireAuth, (req, res) => res.json({ user: publicUser(req.use
 
 // Course/section belong to students; login still uses the same PUP account.
 router.get('/me/student-profile',requireAuth,wrap(async(req,res)=>{
+  const accounts = req.app?.locals.accounts;
+  if (accounts) return res.json({ profile: await accounts.readProfile(req.user.id) });
   try {
     const [[profile]]=await pool.query('SELECT course_code AS courseCode,section FROM student_profiles WHERE user_id=?',[req.user.id]);
     res.json({profile:profile || null});
@@ -115,6 +121,8 @@ router.get('/me/student-profile',requireAuth,wrap(async(req,res)=>{
 router.put('/me/student-profile',requireAuth,wrap(async(req,res)=>{
   if(req.user.role!=='viewer'||req.user.email_kind!=='student')throw new HttpError(403,'Student accounts only.');
   const profile=validateProfile(req.body?.courseCode,req.body?.section);
+  const accounts = req.app?.locals.accounts;
+  if (accounts) return res.json({ profile: await accounts.saveProfile(req.user, profile) });
   try {
   await pool.query('INSERT INTO student_profiles (user_id,course_code,section) VALUES (?,?,?) ON DUPLICATE KEY UPDATE course_code=VALUES(course_code),section=VALUES(section)',[req.user.id,profile.courseCode,profile.section]);
   } catch(e) {if(e.code==='ER_NO_SUCH_TABLE')throw new HttpError(503,'Install student profile migration 09 first.');throw e;}
@@ -139,6 +147,8 @@ router.put('/me/email', requireAuth, wrap(async (req, res) => {
   const email = v.normEmail(req.body && req.body.email);
   const kind = v.emailKind(email);
   if (!kind) throw new HttpError(400, WEBMAIL_MSG);
+  const accounts = req.app?.locals.accounts;
+  if (accounts) return res.json({ user: publicUser(await accounts.changeEmail(req.user, email, kind)) });
   try { await pool.query('UPDATE users SET email = ?, email_kind = ? WHERE id = ?', [email, kind, req.user.id]); }
   catch (e) { const m = dupMessage(e); if (m) throw new HttpError(409, m); throw e; }
   res.json({ user: publicUser(await getUser(req.user.id)) });
@@ -150,7 +160,10 @@ router.post('/change-password', requireAuth, limiter(10, 15), wrap(async (req, r
   if (!(await bcrypt.compare(String(currentPassword || ''), req.user.password_hash))) throw new HttpError(401, 'Your current password is not correct.');
   const problem = v.passwordProblem(newPassword);
   if (problem) throw new HttpError(400, problem);
-  await pool.query('UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ?', [await bcrypt.hash(newPassword, 10), req.user.id]);
+  const hash = await bcrypt.hash(newPassword, 10);
+  const accounts = req.app?.locals.accounts;
+  if (accounts) return res.json({ ok: true, token: sign(await accounts.changePassword(req.user, hash)) });
+  await pool.query('UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ?', [hash, req.user.id]);
   const fresh = await getUser(req.user.id);
   res.json({ ok: true, token: sign(fresh) });     // old logins stop working, this new token keeps you in
 }));
@@ -190,28 +203,40 @@ router.post('/forgot', limiter(10, 15), wrap(async (req, res) => {
   const reply = { ok: true, message: 'If this account is registered, a password reset code has been requested for its PUP webmail.' };
   let u;
   const code = String(crypto.randomInt(100000, 1000000));
-  const conn = await pool.getConnection();
-  try {
-    await conn.beginTransaction();
-    const [rows] = await conn.query(`SELECT id,email FROM users WHERE ${identity.column}=? AND is_active=1 FOR UPDATE`,[identity.value]);
-    u=rows[0];
-    if (u) {
-      await conn.query('DELETE FROM password_resets WHERE user_id = ? AND used_at IS NULL',[u.id]);
-      await conn.query('INSERT INTO password_resets (user_id,code_hash,expires_at) VALUES (?,?,DATE_ADD(NOW(),INTERVAL ? MINUTE))',[u.id,hashCode(code,u.email),RESET_MINUTES]);
-    }
-    await conn.commit();
-  } catch(e) { await conn.rollback();throw e; } finally {conn.release();}
+  const accounts = req.app?.locals.accounts;
+  if (accounts) {
+    u = await accounts.requestReset(identity, email => hashCode(code, email), RESET_MINUTES * 60000, RESEND_SECONDS * 1000);
+  } else {
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      const [rows] = await conn.query(`SELECT id,email FROM users WHERE ${identity.column}=? AND is_active=1 FOR UPDATE`,[identity.value]);
+      u=rows[0];
+      if (u) {
+        await conn.query('DELETE FROM password_resets WHERE user_id = ? AND used_at IS NULL',[u.id]);
+        await conn.query('INSERT INTO password_resets (user_id,code_hash,expires_at) VALUES (?,?,DATE_ADD(NOW(),INTERVAL ? MINUTE))',[u.id,hashCode(code,u.email),RESET_MINUTES]);
+      }
+      await conn.commit();
+    } catch(e) { await conn.rollback();throw e; } finally {conn.release();}
+  }
   if (!u) return res.json(reply);
 
-  // Send in the background so the reply is just as fast whether or not the account exists.
+  const logDelivery = (status, error) => {
+    if (accounts) return accounts.logResetDelivery(u, status, error);
+    return error === undefined
+      ? pool.query('INSERT INTO notification_log (purpose, channel, to_address, user_id, status) VALUES (?, ?, ?, ?, ?)',
+        ['password_reset', 'email', u.email, u.id, status])
+      : pool.query('INSERT INTO notification_log (purpose, channel, to_address, user_id, status, error) VALUES (?, ?, ?, ?, ?, ?)',
+        ['password_reset', 'email', u.email, u.id, status, error]);
+  };
+  // Deliver asynchronously and keep the reply independent of delivery status.
   mail.sendResetCode(u.email, code, RESET_MINUTES)
-    .then(r => pool.query('INSERT INTO notification_log (purpose, channel, to_address, user_id, status) VALUES (?, ?, ?, ?, ?)',
-      ['password_reset', 'email', u.email, u.id, r.sent ? 'sent' : 'queued']).catch(e=>{console.error('Could not record reset email status:',JSON.stringify(deliveryFailure(e)));}))
+    .then(r => logDelivery(r.sent ? 'sent' : 'queued')
+      .catch(e => console.error('Could not record reset email status:', JSON.stringify(deliveryFailure(e)))))
     .catch(async e => {
-      const failure=JSON.stringify(deliveryFailure(e));
+      const failure = JSON.stringify(deliveryFailure(e));
       console.error('Could not send the reset email:', failure);
-      await pool.query('INSERT INTO notification_log (purpose, channel, to_address, user_id, status, error) VALUES (?, ?, ?, ?, ?, ?)',
-        ['password_reset', 'email', u.email, u.id, 'failed', failure]).catch(() => {});
+      await logDelivery('failed', failure).catch(() => {});
     });
   res.json(reply);
 }));
@@ -222,20 +247,28 @@ router.post('/verify-code', limiter(30, 15), wrap(async (req, res) => {
   if (!/^\d{6}$/.test(code)) throw new HttpError(400, 'Enter the 6-digit code.');
   const bad = new HttpError(400, 'That code is not correct or has expired. Send a new code.');
 
-  const [rows] = await pool.query(
-    `SELECT r.id, r.code_hash, r.user_id, u.email AS reset_email FROM password_resets r JOIN users u ON u.id = r.user_id
-     WHERE u.${identity.column} = ? AND u.is_active = 1 AND r.used_at IS NULL AND r.verified_at IS NULL AND r.expires_at > NOW()
-     ORDER BY r.id DESC LIMIT 1`, [identity.value]);
-  const r = rows[0];
-  if (!r) throw bad;
-  const email=r.reset_email;
+  const accounts = req.app?.locals.accounts;
+  let r;
+  if (accounts) {
+    r = await accounts.verifyReset(identity, (email, hash) => sameText(hashCode(code, email), hash), RESET_TRIES);
+    if (!r) throw bad;
+  } else {
+    const [rows] = await pool.query(
+      `SELECT r.id, r.code_hash, r.user_id, u.email AS reset_email FROM password_resets r JOIN users u ON u.id = r.user_id
+       WHERE u.${identity.column} = ? AND u.is_active = 1 AND r.used_at IS NULL AND r.verified_at IS NULL AND r.expires_at > NOW()
+       ORDER BY r.id DESC LIMIT 1`, [identity.value]);
+    r = rows[0];
+    if (!r) throw bad;
+    const email=r.reset_email;
 
-  // Use up one try first (in one step), so fast parallel guessing cannot get more than 5 tries.
-  const [claim] = await pool.query('UPDATE password_resets SET attempts = attempts + 1 WHERE id = ? AND attempts < ?', [r.id, RESET_TRIES]);
-  if (claim.affectedRows !== 1) throw bad;
-  if (!sameText(hashCode(code,email), r.code_hash)) throw bad;
+    // Use up one try first (in one step), so fast parallel guessing cannot get more than 5 tries.
+    const [claim] = await pool.query('UPDATE password_resets SET attempts = attempts + 1 WHERE id = ? AND attempts < ?', [r.id, RESET_TRIES]);
+    if (claim.affectedRows !== 1) throw bad;
+    if (!sameText(hashCode(code,email), r.code_hash)) throw bad;
 
-  await pool.query('UPDATE password_resets SET verified_at = NOW() WHERE id = ?', [r.id]);
+    await pool.query('UPDATE password_resets SET verified_at = NOW() WHERE id = ?', [r.id]);
+  }
+  const email = r.reset_email;
   const resetToken = jwt.sign({ purpose: 'reset', channel:'pup-webmail', emailHash:sha(email), rid: r.id, sub: r.user_id }, SECRET, { algorithm: 'HS256', expiresIn: RESET_MINUTES + 'm' });
   res.json({ resetToken });
 }));
@@ -249,6 +282,11 @@ router.post('/reset', limiter(15, 15), wrap(async (req, res) => {
   const problem = v.passwordProblem(newPassword);
   if (problem) throw new HttpError(400, problem);
   const hash = await bcrypt.hash(newPassword, 10);
+  const accounts = req.app?.locals.accounts;
+  if (accounts) {
+    if (!await accounts.consumeReset(p, email => sameText(sha(v.normEmail(email)), p.emailHash), hash, RESET_MINUTES * 60000)) throw expired;
+    return res.json({ ok: true });
+  }
 
   const conn = await pool.getConnection();
   try {
