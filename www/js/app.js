@@ -559,8 +559,9 @@ function ventCard(control) {
 function humidifierCard(room) {
   const hardware = room.hardware;
   const on = hardware?.humidifier_on;
-  const stale = typeof on === 'boolean' && isHardwareStale(hardware);
-  const status = stale ? 'Stale' : on === true ? 'ON' : on === false ? 'OFF' : 'Status unavailable';
+  const demo = typeof on !== 'boolean';
+  const stale = !demo && isHardwareStale(hardware);
+  const status = demo ? 'OFF · Demo' : stale ? 'Stale' : on ? 'ON' : 'OFF';
   const style = stale ? 'stale' : on === true ? 'normal' : 'idle';
   return `<article class="card humidifier-card"><div class="s-head"><span class="ico ico-hum">${I.drop}</span>Mist humidifier</div>
     <span class="chip ${style}">${status}</span></article>`;
