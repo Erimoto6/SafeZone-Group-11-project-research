@@ -15,13 +15,34 @@ function measurement(value, min, max, integer = false) {
   return value;
 }
 
-router.post('/readings', wrap(async (req, res) => {
+function requireDeviceKey(req, res, next) {
   const key = process.env.HARDWARE_FORWARD_KEY;
   if (!key || key.length < 32) throw new HttpError(503, 'Hardware forwarding is disabled.');
   if (!crypto.timingSafeEqual(digest(req.get('X-Device-Key') || ''), digest(key))) {
     throw new HttpError(401, 'Invalid device key.');
   }
+  next();
+}
 
+router.get('/config', requireDeviceKey, wrap(async (req, res) => {
+  const database = req.app?.locals.realtimeDatabase;
+  if (!database) throw new HttpError(503, 'Hardware settings are unavailable.');
+  const rows = (await database.ref('thresholds').get()).val() || {};
+  const thresholds = Object.fromEntries(['temp', 'hum', 'co2'].map(metric => {
+    const row = rows[metric];
+    if (row?.warn_value == null || row?.limit_value == null) {
+      throw new HttpError(503, 'Hardware thresholds are incomplete.');
+    }
+    const warn = Number(row.warn_value), limit = Number(row.limit_value);
+    if (!Number.isFinite(warn) || !Number.isFinite(limit) || warn >= limit) {
+      throw new HttpError(503, 'Hardware thresholds are invalid.');
+    }
+    return [metric, { warn, limit }];
+  }));
+  res.set('Cache-Control', 'no-store').json({ thresholds });
+}));
+
+router.post('/readings', requireDeviceKey, wrap(async (req, res) => {
   const reading = req.body || {};
   if (reading.device_id !== 'SZ-ROOM101') throw new HttpError(400, 'Unknown device.');
   const observedMs = reading.observed_ms;

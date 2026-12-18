@@ -76,6 +76,11 @@ test('Realtime Database mode signs in, updates simulation and shows a live hardw
     assert.equal((await send('/api/auth/me','GET',undefined,auth)).status,200);
     assert.equal((await send('/api/rooms','GET',undefined,auth)).status,200);
     assert.equal((await send('/api/settings','GET',undefined,auth)).status,200);
+    assert.equal((await send('/api/iot/config','GET')).status,401);
+    const deviceHeaders = { 'X-Device-Key': process.env.HARDWARE_FORWARD_KEY };
+    const config = await send('/api/iot/config','GET',undefined,deviceHeaders);
+    assert.equal(config.status,200);
+    assert.deepEqual((await config.json()).thresholds.temp,{ warn:30, limit:35 });
     const now = Date.now();
     await app.locals.simulation.advance(now, startTime);
     await app.locals.simulation.advance(now, startTime);
