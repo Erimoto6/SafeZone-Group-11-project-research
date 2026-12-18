@@ -6,6 +6,7 @@ process.env.SMTP_HOST='';process.env.NODE_ENV='test';
 const assert=require('node:assert/strict');
 const {chromium}=require('playwright');
 const {pool}=require('../src/db');const {lastCodes}=require('../src/mail');const app=require('../src/app');
+const {signupGrant}=require('./signup-fixture');
 const tag='browser'+Date.now().toString(36),mail=tag+'@iskolarngbayan.pup.edu.ph',adminMail=tag+'@pup.edu.ph';
 const facultyMail=tag+'.faculty@pup.edu.ph',facultyPhone='094'+String(Date.now()).slice(-8);
 const phone='091'+String(Date.now()).slice(-8),adminPhone='092'+String(Date.now()).slice(-8),smsPhone='093'+String(Date.now()).slice(-8),password='Testonly123';
@@ -36,12 +37,18 @@ let server,browser;
   await page.clock.install();
   await page.goto('http://127.0.0.1:'+server.address().port);
   await act('role','student');await act('to','vReg1');await fill('email',mail);await fill('phone',phone);await page.locator('.course-picker summary').click();await page.locator('[data-act=chooseCourse][data-v=BSIT]').click();await fill('reg-section','1-1');await submit('v-reg1-form');
+  await page.locator('#signup-code').waitFor();await fill('signup-code',lastCodes.get(mail));await submit('v-reg-code-form');
   await fill('rp',password);await fill('rc',password);await submit('v-reg2-form');await page.getByRole('heading',{name:'Account Created!',exact:true}).waitFor();
   const [[user]]=await pool.query('SELECT password_hash FROM users WHERE email=?',[mail]);assert(user.password_hash.startsWith('$2'));
   console.log('PASS: browser registration stores bcrypt account in MySQL');
-  const facultyResponse=await fetch('http://127.0.0.1:'+server.address().port+'/api/auth/register',{
-    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:facultyMail,phone:facultyPhone,password})
-  });
+  const post = async (path, body) => {
+    const response = await fetch('http://127.0.0.1:' + server.address().port + '/api' + path, {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)
+    });
+    return {status:response.status, body:await response.json()};
+  };
+  const verificationToken = await signupGrant(post, facultyMail);
+  const facultyResponse = await post('/auth/register', { email:facultyMail, phone:facultyPhone, password, verificationToken });
   assert.equal(facultyResponse.status,201);
 
   await page.getByRole('button',{name:'Go to Login',exact:true}).click();await fill('phone',phone);await fill('pw',password);await submit('v-login-form');await dashboard();

@@ -127,3 +127,40 @@ test('Realtime Database mode signs in, updates simulation and shows a live hardw
     server.close();
   }
 });
+
+
+test('Firebase signup requires a delivered PUP code and consumes its grant once', async () => {
+  const mail = require('../src/mail');
+  const sendSignupCode = mail.sendSignupCode;
+  const email = 'new-faculty@pup.edu.ph';
+  let code;
+  mail.sendSignupCode = async (recipient, value) => {
+    assert.equal(recipient, email);
+    code = value;
+  };
+  const server = app.listen(0, '127.0.0.1');
+  try {
+    await once(server, 'listening');
+    const post = (path, body) => fetch(`http://127.0.0.1:${server.address().port}/api/auth/register${path}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+    });
+    const details = { email, phone: '09123456789', password: 'Password123' };
+    assert.equal((await post('', details)).status, 400);
+    assert.equal((await post('/code', { email })).status, 200);
+    assert.match(code, /^\d{6}$/);
+    assert(Object.values(state.users).every(user => user.email !== email));
+    assert(!JSON.stringify(state.signup_verifications).includes(`"${code}"`));
+    const verified = await post('/verify', { email, code });
+    assert.equal(verified.status, 200);
+    const { verificationToken } = await verified.json();
+    const registrations = await Promise.all([
+      post('', { ...details, verificationToken }),
+      post('', { ...details, verificationToken })
+    ]);
+    assert.deepEqual(registrations.map(r => r.status).sort(), [201, 400]);
+    assert.equal(Object.values(state.users).filter(user => user.email === email).length, 1);
+  } finally {
+    mail.sendSignupCode = sendSignupCode;
+    await new Promise(resolve => server.close(resolve));
+  }
+});

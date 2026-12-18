@@ -29,7 +29,7 @@ function runtimeDatabase(database = realtimeDatabase()) {
   return {
     ref(path) {
       if (!path) return core;
-      if (['simulation_history', 'reading_hourly'].includes(path)) return database.ref(path);
+      if (['simulation_history', 'reading_hourly', 'signup_verifications'].includes(path)) return database.ref(path);
       return core.child(path);
     }
   };

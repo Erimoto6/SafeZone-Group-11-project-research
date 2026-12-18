@@ -39,7 +39,7 @@ You need Node.js/npm, MySQL or MariaDB (for example, XAMPP), and a browser. Andr
 
 5. Open **http://localhost:3000/api/health**. A working connection returns `"database":"connected"`. Open **http://localhost:3000/** to use the app, then log in with the admin you created. This version is served by the backend; use its address rather than Live Server.
 
-The `admin / safezone` demo login is not enabled on this branch. Accounts previously stored only in an offline app or browser are not automatically imported into MySQL. Student and faculty registration uses the PUP email formats shown in the app. The login screen does not offer admin registration. An authenticated admin adds appointed admins through Settings → Manage Users; first-time server setup uses `npm run create-admin`.
+The `admin / safezone` demo login is not enabled on this branch. Accounts previously stored only in an offline app or browser are not automatically imported into MySQL. Student and faculty registration verifies the PUP email address with a six-digit code before the account is created. Codes expire after 10 minutes and use the configured SafeZone email relay or SMTP sender. The login screen does not offer admin registration. An authenticated admin adds appointed admins through Settings → Manage Users; first-time server setup uses `npm run create-admin`.
 
 ## Update an existing installation
 
@@ -199,7 +199,7 @@ Enter the admin username or student/faculty mobile number on the login form, the
 
 The temporary `/api/test-email` endpoint and its PowerShell test script have been removed now that email delivery works. Vercel only needs `GMAIL_USER`, `GMAIL_APP_PASSWORD` and `EMAIL_RELAY_SECRET`. Old `EMAIL_TEST_TO` and `EMAIL_TEST_SECRET` variables can be removed from Vercel; they are no longer used. Keep Railway's `EMAIL_RELAY_URL` and matching `EMAIL_RELAY_SECRET`.
 
-For Vercel deployment, use branch `Test-ni-eleyn`, Root Directory `vercel-email-test`, Application Preset **Other**, Node.js **22.x**, and no custom frontend build command. The root page returning 404 is normal for this API-only service. The authenticated `/api/send-code` route performs readiness checks or sends fixed reset/recovery code emails. See [backend relay configuration](backend/README.md#railway-trial-vercel-https-email-relay) for setup and troubleshooting. Never put relay secrets or Google App Passwords in the frontend.
+For Vercel deployment, use branch `Test-ni-eleyn`, Root Directory `vercel-email-test`, Application Preset **Other**, Node.js **22.x**, and no custom frontend build command. The root page returning 404 is normal for this API-only service. The authenticated `/api/send-code` route performs readiness checks or sends fixed signup, reset, and recovery code emails. See [backend relay configuration](backend/README.md#railway-trial-vercel-https-email-relay) for setup and troubleshooting. Never put relay secrets or Google App Passwords in the frontend.
 
 Local checks: `npm ci --prefix backend`, `npm ci --prefix vercel-email-test`, then `node --test backend/test/*.test.js` and `npm test --prefix vercel-email-test`. These use simulated email delivery; installed-APK and real-inbox verification remain separate checks. The database-backed test scripts in `backend/scripts` require an isolated test database.
 

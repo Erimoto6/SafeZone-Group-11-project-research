@@ -153,8 +153,18 @@ async function checkQaReport(page){
  let emailSaves=0,registration;
  const saveEmail=route=>{emailSaves++;const email=route.request().postDataJSON().email;return route.fulfill({json:{user:{id:7,role:'admin',username:'admin',fullName:'QA Admin',email,phone:'09123456789'}}})};
  await page.route('**/api/auth/me/email',saveEmail);
- const register=route=>{registration=route.request().postDataJSON();return route.fulfill({status:201,json:{user:{id:9}}})};
+ const register=route=>{registration=route.request().postDataJSON();assert.equal(registration.verificationToken,'qa-verification');return route.fulfill({status:201,json:{user:{id:9}}})};
  await page.route('**/api/auth/register',register);
+ const sendCode = route => {
+  assert.equal(route.request().postDataJSON().email, 'student@iskolarngbayan.pup.edu.ph');
+  return route.fulfill({ json: { ok:true } });
+ };
+ const verifyCode = route => {
+  assert.deepEqual(route.request().postDataJSON(), { email:'student@iskolarngbayan.pup.edu.ph', code:'123456' });
+  return route.fulfill({ json: { verificationToken:'qa-verification' } });
+ };
+ await page.route('**/api/auth/register/code',sendCode);
+ await page.route('**/api/auth/register/verify',verifyCode);
  const login=route=>route.fulfill({json:{token:'qa-login',user:{id:9,role:'viewer',email:'student@iskolarngbayan.pup.edu.ph',kind:'student',phone:route.request().postDataJSON().identifier}}});
  await page.route('**/api/auth/login',login);
  for(const width of [320,390,768,1280])for(const theme of ['light','dark']){
@@ -174,7 +184,12 @@ async function checkQaReport(page){
   assert.match(await page.locator('.course-picker summary').innerText(),/Bachelor of Science in Business Administration major in Human Resource Management/);
   assert(!await page.locator('.course-picker summary').evaluate(el=>el.scrollWidth>el.clientWidth+1));
   for(const section of ['4-','43','4-33','4-a','4_3']){await page.locator('#reg-section').fill(section);await submit();assert.match(await page.locator('#err').innerText(),/valid year-section/);}
-  await page.locator('#reg-section').fill('4-3');await submit();await page.locator('#v-reg2-form').waitFor();
+  await page.locator('#reg-section').fill('4-3');await submit();
+  await page.getByRole('heading',{name:'Verify your PUP webmail'}).waitFor();
+  assert.equal(await page.locator('#v-reg2-form').count(),0);
+  await page.locator('#signup-code').fill('123456');
+  await page.getByRole('button',{name:'Verify email',exact:true}).click();
+  await page.locator('#v-reg2-form').waitFor();
   assert(await page.locator('#rc').evaluate(el=>Boolean(el.compareDocumentPosition(document.querySelector('.rules'))&Node.DOCUMENT_POSITION_FOLLOWING)));
   await page.locator('#rp').fill('abcdef');assert.equal(await page.locator('#rules li.ok').count(),2);
   assert(!await page.locator('.splash').evaluate(el=>el.scrollWidth>el.clientWidth+1));
@@ -220,7 +235,7 @@ async function checkQaReport(page){
   assert.equal(await page.locator('#email-form [data-form-error]').innerText(),'');
   await page.getByRole('button',{name:'Close',exact:true}).click();
  }
- await page.unroute('**/api/auth/me/email',saveEmail);await page.unroute('**/api/auth/register',register);await page.unroute('**/api/auth/login',login);
+ await page.unroute('**/api/auth/me/email',saveEmail);await page.unroute('**/api/auth/register',register);await page.unroute('**/api/auth/register/code',sendCode);await page.unroute('**/api/auth/register/verify',verifyCode);await page.unroute('**/api/auth/login',login);
 }
 
 function historyFixture(url){

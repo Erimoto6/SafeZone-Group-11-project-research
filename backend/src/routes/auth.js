@@ -11,6 +11,7 @@ const { SECRET, sign, publicUser, requireAuth } = require('../auth');
 const { createUser, getUser, dupMessage } = require('../users');
 const mail = require('../mail');
 const {validateProfile}=require('../student-profile');
+const { createSignupVerification } = require('../signup-verification');
 
 const router = express.Router();
 async function register(req, details) {
@@ -42,17 +43,43 @@ const DUMMY_HASH = bcrypt.hashSync('not-a-real-password-1', 10);   // so a wrong
 const WEBMAIL_MSG = 'Use your PUP web mail (@iskolarngbayan.pup.edu.ph for students, @pup.edu.ph for faculty).';
 const PHONE_MSG = 'Enter a valid Philippine mobile number, like 09XXXXXXXXX.';
 
+const signupVerification = createSignupVerification(SECRET);
+
 // ---- Student / Faculty registration ----
+router.post('/register/code', limiter(10, 15), wrap(async (req, res) => {
+  const email = v.normEmail(req.body?.email);
+  if (!v.emailKind(email)) throw new HttpError(400, WEBMAIL_MSG);
+  await signupVerification.send(req.app.locals.realtimeDatabase, email, async (...args) => {
+    try {
+      await mail.sendSignupCode(...args);
+    } catch (error) {
+      console.error('Signup verification email failed:', JSON.stringify(deliveryFailure(error)));
+      throw new HttpError(503, 'Could not send the verification code. Please try again.');
+    }
+  });
+  res.json({ ok: true });
+}));
+
+router.post('/register/verify', limiter(30, 15), wrap(async (req, res) => {
+  const email = v.normEmail(req.body?.email);
+  if (!v.emailKind(email)) throw new HttpError(400, WEBMAIL_MSG);
+  const code = req.body?.code;
+  if (typeof code !== 'string' || !/^\d{6}$/.test(code)) throw new HttpError(400, 'Enter the 6-digit code.');
+  const verificationToken = await signupVerification.verify(req.app.locals.realtimeDatabase, email, code);
+  res.json({ verificationToken });
+}));
 router.post('/register', limiter(20, 15), wrap(async (req, res) => {
-  const { email, phone, password, courseCode, section } = req.body || {};
+  const { email, phone, password, courseCode, section, verificationToken } = req.body || {};
   const kind = v.emailKind(email);
   if (!kind) throw new HttpError(400, WEBMAIL_MSG);
   if (!v.validPhone(phone)) throw new HttpError(400, PHONE_MSG);
   const problem = v.passwordProblem(password);
   if (problem) throw new HttpError(400, problem);
   const profile=kind==='student'?validateProfile(courseCode,section):null;
+  const normalizedEmail = v.normEmail(email);
+  await signupVerification.consume(req.app.locals.realtimeDatabase, normalizedEmail, verificationToken);
   const account = await register(req, {
-    profile, role: 'viewer', email: v.normEmail(email), kind, phone: v.normPhone(phone),
+    profile, role: 'viewer', email: normalizedEmail, kind, phone: v.normPhone(phone),
     passwordHash: await bcrypt.hash(password, 10)
   });
   res.status(201).json({ user: publicUser(account) });

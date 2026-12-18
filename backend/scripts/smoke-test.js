@@ -18,6 +18,7 @@ const app = require('../src/app');
 const { pool } = require('../src/db');
 const mail = require('../src/mail');
 const bcrypt = require('bcryptjs');
+const { signupGrant } = require('./signup-fixture');
 
 let pass = 0, fail = 0;
 const ok = (cond, msg) => { cond ? pass++ : fail++; console.log((cond ? '  PASS  ' : '  FAIL  ') + msg); };
@@ -32,6 +33,11 @@ async function call(method, path, body, token, extraHeaders) {
   const r = await fetch(base() + path, { method, headers, body: body === undefined ? undefined : (typeof body === 'string' ? body : JSON.stringify(body)) });
   let json = null; try { json = await r.json(); } catch (e) { /* no body */ }
   return { status: r.status, body: json };
+}
+
+async function signup(body) {
+  const verificationToken = await signupGrant((path, data) => call('POST', '/api' + path, data), body.email);
+  return call('POST', '/api/auth/register', { ...body, verificationToken });
 }
 
 const n9 = String(Date.now()).slice(-8);                  // makes phone numbers unique per run
@@ -63,12 +69,12 @@ const MAIL = { student: k => `${E(k)}@iskolarngbayan.pup.edu.ph`, faculty: k => 
     ok(true, 'rejects look-alike domains (subdomain, evilpup.edu.ph, trailing domain, no name)');
     r = await call('POST', '/api/auth/register', { email: MAIL.student('s1'), phone: '12345', password: 'abc123' }); ok(r.status === 400 && /mobile/.test(r.body.error), 'rejects a bad mobile number');
     r = await call('POST', '/api/auth/register', { email: MAIL.student('s1'), phone: P.s1, password: 'abc' }); ok(r.status === 400, 'rejects a weak password');
-    r = await call('POST', '/api/auth/register', { email: MAIL.student('s1').toUpperCase(), phone: P.s1, password: 'abc123' });
+    r = await signup({ email: MAIL.student('s1').toUpperCase(), phone: P.s1, password: 'abc123' });
     ok(r.status === 201 && r.body.user.kind === 'student' && r.body.user.email === MAIL.student('s1') && r.body.user.role === 'viewer', 'student registers (upper case email is saved lower case)');
     ok(!JSON.stringify(r.body).includes('abc123') && !('password_hash' in r.body.user), 'the reply never contains the password or its hash');
-    r = await call('POST', '/api/auth/register', { email: MAIL.faculty('f1'), phone: P.f1, password: 'abc123' }); ok(r.status === 201 && r.body.user.kind === 'faculty', 'faculty registers (@pup.edu.ph)');
-    r = await call('POST', '/api/auth/register', { email: MAIL.student('s1'), phone: P.s2, password: 'abc123' }); ok(r.status === 409 && /web mail/.test(r.body.error), 'same web mail cannot register twice');
-    r = await call('POST', '/api/auth/register', { email: MAIL.student('s2'), phone: P.s1, password: 'abc123' }); ok(r.status === 409 && /mobile number/.test(r.body.error), 'same mobile number cannot register twice');
+    r = await signup({ email: MAIL.faculty('f1'), phone: P.f1, password: 'abc123' }); ok(r.status === 201 && r.body.user.kind === 'faculty', 'faculty registers (@pup.edu.ph)');
+    r = await call('POST', '/api/auth/register', { email: MAIL.student('s1'), phone: P.s2, password: 'abc123' }); ok(r.status === 400 && /Verify your PUP/.test(r.body.error), 'another registration needs a fresh webmail verification');
+    r = await signup({ email: MAIL.student('s2'), phone: P.s1, password: 'abc123' }); ok(r.status === 409 && /mobile number/.test(r.body.error), 'same mobile number cannot register twice');
     const [[row]] = await pool.query('SELECT password_hash FROM users WHERE email = ?', [MAIL.student('s1')]);
     ok(/^\$2[aby]\$/.test(row.password_hash) && !row.password_hash.includes('abc123'), 'the database holds a bcrypt hash, not the password');
     const [sms] = await pool.query('SELECT role, name, sms_enabled FROM sms_recipients WHERE phone = ?', [P.s1]);
@@ -186,14 +192,14 @@ const MAIL = { student: k => `${E(k)}@iskolarngbayan.pup.edu.ph`, faculty: k => 
     const sTok2 = r.status === 401 ? (await call('POST', '/api/auth/login', { identifier: P.s1, password: 'newpass1' })).body.token : null;
 
     // five wrong guesses lock the code, even the right one is then refused
-    r = await call('POST', '/api/auth/register', { email: MAIL.student('s3'), phone: P.s3, password: 'abc123' });
+    r = await signup({ email: MAIL.student('s3'), phone: P.s3, password: 'abc123' });
     await call('POST', '/api/auth/forgot', { email: MAIL.student('s3') });
     const codeB = mail.lastCodes.get(MAIL.student('s3')); const wrongB = codeB === '000000' ? '111111' : '000000';
     for (let i = 0; i < 5; i++) await call('POST', '/api/auth/verify-code', { email: MAIL.student('s3'), code: wrongB });
     r = await call('POST', '/api/auth/verify-code', { email: MAIL.student('s3'), code: codeB }); ok(r.status === 400, 'after 5 wrong tries even the right code is refused');
 
     // an expired code is refused
-    r = await call('POST', '/api/auth/register', { email: MAIL.student('s4'), phone: P.s4, password: 'abc123' });
+    r = await signup({ email: MAIL.student('s4'), phone: P.s4, password: 'abc123' });
     await call('POST', '/api/auth/forgot', { email: MAIL.student('s4') });
     const codeC = mail.lastCodes.get(MAIL.student('s4'));
     await pool.query('UPDATE password_resets SET expires_at = DATE_SUB(NOW(), INTERVAL 1 MINUTE) WHERE user_id IN (SELECT id FROM users WHERE email = ?)', [MAIL.student('s4')]);

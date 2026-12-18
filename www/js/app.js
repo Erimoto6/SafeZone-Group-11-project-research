@@ -94,7 +94,7 @@ const RANK = { normal: 0, warning: 1, exceeded: 2 };
 const humidifierRequests = new Map();
 const S = {
   role: null,                 // null | 'student' (Student / Faculty) | 'admin'
-  screen: 'splash',           // splash | vWelcome | vReg1 | vReg2 | vDone | vLogin | login | home | alerts | monitor | status | settings | about
+  screen: 'splash',           // splash | vWelcome | vReg1 | vRegCode | vReg2 | vDone | vLogin | login | home | alerts | monitor | status | settings | about
   mon: { view: 'live', metric: 'temp', range: '6h' },
   savedHistory: {key:'',data:null,loading:false,error:'',fetchedAt:0},
   alertFilter: 'all', alertView: 'active', archiveAvailable: false, overviewFloor: 'all', studentCourse: null, studentSection: null,
@@ -140,13 +140,13 @@ const store = {
 };
 let token = sessionStorage.getItem('safezone.token') || '';
 const API_BASE = (window.SAFEZONE_API_BASE || '/api').replace(/\/$/, '');
-async function api(path, method = 'GET', body) {
+async function api(path, method = 'GET', body, timeout = 15000) {
   const requestToken = token;
   let response;
   try {
     response = await fetch(API_BASE + path, {
       method, headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...(requestToken ? { Authorization: 'Bearer ' + requestToken } : {}) },
-      body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(15000)
+      body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(timeout)
     });
   } catch { throw new Error(navigator.onLine===false?'No network connection. Reconnect to Wi-Fi or mobile data and try again.':'The connection may be slow. Wait a moment, then try again.'); }
   const data = await response.json().catch(() => ({}));
@@ -953,7 +953,7 @@ const rulesList = (field = 'rp') => `<ul class="rules" id="${field==='rp'?'rules
 const emailInput = (id, val) => `<div class="field">${I.mail}<input type="email" id="${id}" inputmode="email" placeholder="PUP web mail" aria-label="PUP web mail" autocapitalize="none" autocomplete="email" maxlength="120" value="${esc(val || '')}"></div>`;
 const phoneInput = () => `<div class="field">${I.phone}<input type="tel" id="phone" inputmode="numeric" maxlength="11" pattern="09[0-9]{9}" placeholder="09XXXXXXXXX" aria-label="Mobile number" autocomplete="tel" value="${esc(S.reg.phone || '')}"></div>`;
 
-/* ---------- Student side: access, register (phone), password, done, login ---------- */
+/* ---------- Student and faculty access, signup, and login ---------- */
 function vWelcomeView() {
   return `<div class="splash auth">${authBack('splash')}<div class="auth-in">
     ${circle('cap')}
@@ -989,8 +989,23 @@ function vReg1View() {
   </div></div>`;
 }
 
-function vReg2View() {
+function vRegCodeView() {
   return `<div class="splash auth">${authBack('vReg1')}<div class="auth-in">
+    ${circle('mail')}
+    <h2>Verify your PUP webmail</h2>
+    <p class="tag-line" style="margin-bottom:18px;overflow-wrap:anywhere">We sent a 6-digit code to <strong>${esc(S.reg.email)}</strong>. It expires in 10 minutes. Check your Outlook Inbox or Junk folder.</p>
+    <form id="v-reg-code-form" style="width:100%" novalidate>
+      <label class="flabel" for="signup-code">6-digit code</label>
+      <div class="field">${I.key}<input type="text" id="signup-code" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></div>
+      ${errLine()}
+      <button class="btn" type="submit">Verify email</button>
+    </form>
+    <button type="button" class="linkbtn" style="margin-top:14px;font-size:13px" data-act="signupResend">Send a new code</button>
+  </div></div>`;
+}
+
+function vReg2View() {
+  return `<div class="splash auth">${authBack('vRegCode')}<div class="auth-in">
     ${circle('lock')}
     <h2>Create Password</h2>
     <p class="tag-line" style="margin-bottom:18px">Set a password for your account.</p>
@@ -1147,7 +1162,7 @@ function render() {
   const view = $('#view'); const prev = $('#screen');
   const top = prev && prev.dataset.s === S.screen ? prev.scrollTop : 0;
   const expanded=new Map(Array.from(document.querySelectorAll('#screen details[data-keep-open]'),d=>[d.dataset.keepOpen,d.open]));
-  const AUTH = { splash: splashView, login: loginView, vWelcome: vWelcomeView, vLogin: vLoginView, vReg1: vReg1View, vReg2: vReg2View, vDone: vDoneView, fpCode: fpCodeView, fpNew: fpNewView, fpDone: fpDoneView };
+  const AUTH = { splash: splashView, login: loginView, vWelcome: vWelcomeView, vLogin: vLoginView, vReg1: vReg1View, vRegCode: vRegCodeView, vReg2: vReg2View, vDone: vDoneView, fpCode: fpCodeView, fpNew: fpNewView, fpDone: fpDoneView };
   view.innerHTML = AUTH[S.screen] ? AUTH[S.screen]() : shell();
   document.querySelectorAll('#screen details[data-keep-open]').forEach(d=>{if(expanded.has(d.dataset.keepOpen))d.open=expanded.get(d.dataset.keepOpen);});
   restoreDrafts(); syncCoursePickers(); captureEnabled=true;
@@ -1512,6 +1527,21 @@ Object.assign(ACTS, {
     await api('/rooms/' + cur().id, 'PATCH', { ventMode: 'auto' });
     await refreshData(); render(); toast('Automatic mode saved; hardware is not connected');
   },
+  async signupResend(v, button) {
+    if (button.disabled) return;
+    button.disabled = true;
+    try {
+      await api('/auth/register/code', 'POST', { email: S.reg.email }, 30000);
+      if (S.screen === 'vRegCode') {
+        delete S.reg.verificationToken;
+        S.authError = '';
+        render();
+        toast('A new code was sent to your PUP webmail.');
+      }
+    } finally {
+      if (button.isConnected) button.disabled = false;
+    }
+  },
   async fpResend() {
     if (!S.reset) return;
     await api('/auth/forgot', 'POST', { identifier: S.reset.identifier });
@@ -1550,9 +1580,21 @@ document.addEventListener('submit', async e => {
       const email = normEmail(value('email')), phone = normPhone(value('phone'));
       if (!emailKind(email)) throw new Error('Use your PUP web mail. ' + emailHint);
       if (!validPhone(phone)) throw new Error('Enter a valid mobile number.');
-      S.reg = { email, phone, ...(emailKind(email)==='student'?readProfile('reg'):{}) }; S.authError = ''; S.screen = 'vReg2'; render();
+      const registration = { email, phone, ...(emailKind(email)==='student'?readProfile('reg'):{}) };
+      if (S.reg.email !== email) await api('/auth/register/code', 'POST', { email }, 30000);
+      if (!form.isConnected) return;
+      S.reg = { ...(S.reg.email === email ? S.reg : {}), ...registration };
+      S.authError = ''; S.screen = S.reg.verificationToken ? 'vReg2' : 'vRegCode'; render();
+    } else if (id === 'v-reg-code-form') {
+      const code = value('signup-code').trim();
+      if (!/^\d{6}$/.test(code)) throw new Error('Enter the 6-digit code.');
+      const { verificationToken } = await api('/auth/register/verify', 'POST', { email: S.reg.email, code });
+      if (!form.isConnected) return;
+      S.reg.verificationToken = verificationToken;
+      S.authError = ''; S.screen = 'vReg2'; render();
     } else if (id === 'v-reg2-form') {
       await api('/auth/register', 'POST', { ...S.reg, password: passwords() });
+      S.reg = { phone: '' };
       S.authError = ''; S.screen = 'vDone'; render();
     } else if (id === 'fp-code-form') {
       const result = await api('/auth/verify-code', 'POST', { identifier: S.reset.identifier, code: value('fpc').trim() });

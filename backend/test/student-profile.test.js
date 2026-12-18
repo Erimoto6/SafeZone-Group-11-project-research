@@ -16,10 +16,11 @@ test('client course options match backend and alerts group only the selected roo
  const groups=group(alerts,'1');assert.equal(groups.length,1);assert.equal(groups[0].times.length,1);assert.equal(groups[0].times[0].items[0].id,2);assert.equal(groups[0].times[0].items.length,1);assert.equal(alerts.length,3);
 });
 test('student signup stores profile and existing students can update only their own profile',async()=>{
- const base=createRequire(require.resolve('../src/routes/auth')),out={exports:{}};let profile=null,created=null;
+ const base=createRequire(require.resolve('../src/routes/auth')),out={exports:{}};let profile=null,created=null; const codes=new Map();
  const pool={query:async(sql,args)=>{if(sql.startsWith('SELECT course_code'))return [[...(profile?[profile]:[])]];if(sql.startsWith('INSERT INTO student_profiles')){assert.equal(args[0],7);profile={courseCode:args[1],section:args[2]};return [{}];}throw Error('Unexpected SQL');}};
  vm.runInNewContext(fs.readFileSync(require.resolve('../src/routes/auth'),'utf8'),{module:out,Buffer,process:{env:{RATE_LIMIT:'off'}},console,require(name){
   if(name==='../db')return{pool};
+  if(name==='../mail')return{sendSignupCode:async(email,code)=>{codes.set(email,code);}};
   if(name==='../auth')return{SECRET:'x'.repeat(40),publicUser:u=>u,requireAuth:(req,res,next)=>{req.user={id:7,role:req.headers['x-role']||'viewer',email_kind:'student'};next();}};
   if(name==='../users')return{createUser:async p=>{created=p;return 7;},getUser:async()=>({id:7})};
   return base(name);
@@ -30,9 +31,27 @@ test('student signup stores profile and existing students can update only their 
  try{
   const account={email:'student@iskolarngbayan.pup.edu.ph',phone:'09123456789',password:'testpass1'};
   assert.equal((await call('/register','POST',account)).status,400);
-  assert.equal((await call('/register','POST',{...account,courseCode:'BSIT',section:' 2-1 '})).status,201);
+  const student={...account,courseCode:'BSIT',section:' 2-1 '};
+  assert.equal((await call('/register','POST',student)).status,400);
+  assert.equal((await call('/register/code','POST',{email:'student@gmail.com'})).status,400);
+  assert.equal((await call('/register/code','POST',{email:student.email.toUpperCase()})).status,200);
+  assert.equal((await call('/register/code','POST',{email:student.email})).status,429);
+  const code=codes.get(student.email);
+  const verify=(email,code)=>call('/register/verify','POST',{email,code});
+  assert.equal((await verify('other@pup.edu.ph',code)).status,400);
+  assert.equal((await verify(student.email,code === '123456' ? '654321' : '123456')).status,400);
+  const verified=await verify(student.email,code);
+  assert.equal(verified.status,200);
+  assert.equal((await verify(student.email,code)).status,400);
+  const verificationToken=verified.body.verificationToken;
+  assert.equal((await call('/register','POST',{...student,email:'other@pup.edu.ph',verificationToken})).status,400);
+  assert.equal((await call('/register','POST',{...student,verificationToken})).status,201);
+  assert.equal((await call('/register','POST',{...student,verificationToken})).status,400);
   assert.deepEqual(created.profile,{courseCode:'BSIT',section:'2-1'});
-  assert.equal((await call('/register','POST',{...account,email:'faculty@pup.edu.ph'})).status,201);
+  const faculty={...account,email:'faculty@pup.edu.ph'};
+  assert.equal((await call('/register/code','POST',{email:faculty.email})).status,200);
+  const facultyToken=(await verify(faculty.email,codes.get(faculty.email))).body.verificationToken;
+  assert.equal((await call('/register','POST',{...faculty,verificationToken:facultyToken})).status,201);
   assert.equal(created.profile,null,'faculty registration does not require course or section');
   assert.equal(created.kind,'faculty');
   assert.equal((await call('/me/student-profile','PUT',{courseCode:'BSP',section:'1-2'},'admin')).status,403);

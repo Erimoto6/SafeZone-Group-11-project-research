@@ -8,6 +8,7 @@ const { chromium } = require('playwright');
 const { pool } = require('../src/db');
 const simulation = require('../src/simulation');
 const app = require('../src/app');
+const { signupGrant } = require('./signup-fixture');
 const tag = 'shared' + Date.now().toString(36), password = 'Testonly123';
 const emails = [tag + '@pup.edu.ph', tag + '@iskolarngbayan.pup.edu.ph'];
 const phones = ['096', '097'].map(p => p + String(Date.now()).slice(-8));
@@ -43,7 +44,8 @@ async function login(page, role, identifier) {
     server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
     base = 'http://127.0.0.1:' + server.address().port;
     assert.equal((await call('/auth/register-admin', 'POST', { fullName: 'Shared Admin', username: tag, email: emails[0], phone: phones[0], password, accessCode: process.env.ADMIN_ACCESS_CODE })).status, 201);
-    assert.equal((await call('/auth/register', 'POST', { email: emails[1], phone: phones[1], password })).status, 201);
+    const verificationToken = await signupGrant((path, body) => call(path, 'POST', body), emails[1]);
+    assert.equal((await call('/auth/register', 'POST', { email: emails[1], phone: phones[1], password, verificationToken })).status, 201);
     admin = (await call('/auth/login', 'POST', { identifier: tag, password })).body.token;
     student = (await call('/auth/login', 'POST', { identifier: phones[1], password })).body.token;
     const [existing] = await pool.query('SELECT room_no FROM rooms');

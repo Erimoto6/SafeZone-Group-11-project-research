@@ -74,21 +74,24 @@ async function sendResetCode(to, code, minutes, purpose = 'reset') {
 
   if (!transport) {
     if (process.env.NODE_ENV === 'production') throw new Error('SMTP is not set up, so email cannot be sent.');
-    console.log(`\n[TEST MODE] No SMTP set. Password reset code for ${to}: ${code}\n`);
+    console.log(`\n[TEST MODE] No SMTP set. Verification code for ${to}: ${code}\n`);
     return { sent: false, testMode: true };
   }
 
-  const title = purpose === 'recovery' ? 'Verify your SafeZone recovery email' : 'Your SafeZone password reset code';
+  const title = purpose === 'signup' ? 'Verify your SafeZone account'
+    : purpose === 'recovery' ? 'Verify your SafeZone recovery email' : 'Your SafeZone password reset code';
+  const codeLabel = purpose === 'reset' ? 'password reset code' : 'verification code';
+  const expiry = `It works for ${minutes} minutes. If you did not request this code, you can ignore this email.`;
   await transport.sendMail({
     from: process.env.MAIL_FROM || process.env.SMTP_USER,
     to,
     subject: title,
-    text: `${title}. Your SafeZone code is ${code}.\n\nIt works for ${minutes} minutes. If you did not ask to reset your password, you can ignore this email.`,
+    text: `${title}. Your SafeZone code is ${code}.\n\n${expiry}`,
     html: `<div style="font-family:Arial,sans-serif;max-width:420px">
       <h2 style="color:#7A1235;margin:0 0 8px">SafeZone</h2>
-      <p>Your password reset code is:</p>
+      <p>Your ${codeLabel} is:</p>
       <p style="font-size:30px;letter-spacing:6px;font-weight:bold;margin:8px 0">${code}</p>
-      <p>It works for ${minutes} minutes. If you did not ask to reset your password, you can ignore this email.</p></div>`
+      <p>${expiry}</p></div>`
   });
   return { sent: true, testMode: false };
 }
@@ -100,4 +103,6 @@ async function sendWebmailTest(to) {
   return {sent:true};
 }
 
-module.exports = { sendResetCode, lastCodes, ensureDeliveryAvailable, sendWebmailTest };
+const sendSignupCode = (to, code, minutes) => sendResetCode(to, code, minutes, 'signup');
+
+module.exports = { sendResetCode, sendSignupCode, lastCodes, ensureDeliveryAvailable, sendWebmailTest };
