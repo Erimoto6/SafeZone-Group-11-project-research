@@ -482,14 +482,17 @@ async function loadHistory(force=false) {
   } catch(error) {if(request===historyRequest&&token===session&&historyKey()===key)state.error=error.message;}
   finally {if(request===historyRequest&&token===session&&historyKey()===key){state.loading=false;state.fetchedAt=Date.now();if(S.screen==='monitor'&&S.mon.view==='history')render();}}
 }
-const historyTime = (time,range,seconds=false) => new Date(time).toLocaleString(undefined,range==='7d'?{month:'short',day:'numeric'}:range==='24h'?{month:'short',day:'numeric',hour:'numeric'}:{hour:'numeric',minute:'2-digit',...(seconds?{second:'2-digit'}:{})});
+const historyTime = (time, range, seconds = false) => new Date(time).toLocaleString(undefined,
+  range === '7d' ? { month:'numeric', day:'numeric' }
+    : range === '24h' ? { hour:'numeric', minute:'2-digit' }
+    : { hour:'numeric', minute:'2-digit', ...(seconds ? { second:'2-digit' } : {}) });
 const historyDate = (time, seconds = false) => new Date(time).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit',...(seconds?{second:'2-digit'}:{})});
 
 /* =====================================================================
    CHART (inline SVG)
    ===================================================================== */
 function chartSVG(vals, labels, k, cls, id, window=null) {
-  if(!vals.length)return '<p class="empty">Waiting for recorded readings.</p>';
+  if (!vals.length && !window) return '<p class="empty">Waiting for recorded readings.</p>';
   const m = METRICS[k]; const th = S.limits[k];
   const W = 340, H = 150, L = 42, R = 10, T = 12, B = 26;
   let lo = Math.min(m.axis[0], ...vals), hi = Math.max(m.axis[1], ...vals, th.limit);
@@ -500,18 +503,36 @@ function chartSVG(vals, labels, k, cls, id, window=null) {
   for (let v = lo; v <= hi + 1e-9; v += m.step) {
     grid += `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}"/><text class="ax" x="${L - 7}" y="${(y(v) + 3.5).toFixed(1)}" text-anchor="end">${v.toLocaleString('en-US')}</text>`;
   }
-  const pts = vals.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`);
-  const line = 'M' + pts.join(' L');
-  const area = `${line} L${x(vals.length - 1).toFixed(1)},${H - B} L${x(0).toFixed(1)},${H - B} Z`;
+  const segments = [];
+  for (let i = 0; i < vals.length; i++) {
+    const gap = window && i > 0 &&
+      Math.floor(window.times[i] / window.step) > Math.floor(window.times[i - 1] / window.step) + 1;
+    if (!i || gap) segments.push([]);
+    segments.at(-1).push({ x: x(i).toFixed(1), y: y(vals[i]).toFixed(1) });
+  }
+  const paths = segments.map(points => 'M' + points.map(point => `${point.x},${point.y}`).join(' L'));
+  const area = segments.map((points, i) => points.length > 1
+    ? `${paths[i]} L${points.at(-1).x},${H - B} L${points[0].x},${H - B} Z` : '').join(' ');
+  const markers = segments.filter(points => points.length === 1).map(points => points[0]);
+  if (window && window.range !== '6h' && segments.at(-1)?.length > 1) markers.push(segments.at(-1).at(-1));
   const ref = (v, c) => (v > lo && v < hi) ? `<line class="${c}" x1="${L}" x2="${W - R}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}"/>` : '';
   const n = labels.length; const idx = window ? [] : [...new Set([0, Math.round((n - 1) / 3), Math.round(2 * (n - 1) / 3), n - 1])];
   const anchors = idx.map((_, j) => j === 0 ? 'start' : j === idx.length - 1 ? 'end' : 'middle');
   let xl = idx.map((ix, j) => `<text class="ax" x="${j === 0 ? L : j === idx.length - 1 ? W - R : x(ix).toFixed(1)}" y="${H - 7}" text-anchor="${anchors[j]}">${esc(labels[ix] || '')}</text>`).join('');
-  if(window)xl=Array.from({length:3},(_,i)=>`<text class="ax" x="${L+(W-L-R)*i/2}" y="${H-7}" text-anchor="${i===0?'start':i===2?'end':'middle'}">${esc(historyTime(window.from+(window.to-window.from)*i/2,window.range,window.to-window.from<300000))}</text>`).join('');
+  if (window) {
+    const divisions = window.range === '7d' ? 7 : window.range === '24h' ? 4 : 2;
+    xl = Array.from({ length: divisions + 1 }, (_, i) => {
+      const fraction = i / divisions;
+      const anchor = i === 0 ? 'start' : i === divisions ? 'end' : 'middle';
+      const at = window.from + (window.to - window.from) * fraction;
+      return `<text class="ax time-tick" x="${L + (W - L - R) * fraction}" y="${H - 7}" text-anchor="${anchor}">${esc(historyTime(at, window.range, window.to - window.from < 300000))}</text>`;
+    }).join('');
+  }
   return `<svg class="chart ${cls}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${m.label} trend chart">
     <defs><linearGradient id="g-${id}" x1="0" y1="0" x2="0" y2="1"><stop class="stopc" offset="0" stop-opacity=".28"/><stop class="stopc" offset="1" stop-opacity="0"/></linearGradient></defs>
     ${grid}${ref(th.warn, 'wrn')}${ref(th.limit, 'lim')}
-    <path d="${area}" fill="url(#g-${id})"/><path class="line" d="${line}"/>${vals.length===1?`<circle cx="${x(0)}" cy="${y(vals[0])}" r="3" fill="var(--s)"/>`:''}${xl}</svg>`;
+    ${area ? `<path d="${area}" fill="url(#g-${id})"/>` : ''}${paths.length ? `<path class="line" d="${paths.join(' ')}"/>` : ''}
+    ${markers.map(point => `<circle cx="${point.x}" cy="${point.y}" r="2.5" fill="var(--s)"/>`).join('')}${xl}</svg>`;
 }
 const legend = k => `<div class="legend"><span><i style="color:#E5B800"></i>Warning ${withUnit(k, S.limits[k].warn)}</span><span><i style="color:var(--bad)"></i>Limit ${withUnit(k, S.limits[k].limit)}</span></div>`;
 
@@ -797,16 +818,17 @@ function monitorView() {
   if(state?.error)return `${head}<p class="note" role="alert">History could not load. ${esc(state.error)}</p><button class="btn soft small" data-act="historyRetry">Try again</button>${monitoringLinks()}`;
   if(!h)return `${head}<p class="empty" role="status">Loading saved history…</p>${monitoringLinks()}`;
   const vals=h.points.map(p=>p.value),times=h.points.map(p=>p.at);
-  const first=times[0],last=times[times.length-1];
-  const plotFrom=times.length>1?first:Math.max(h.from,first-30000);
-  const plotTo=times.length>1?last:Math.min(h.to,first+30000);
-  const span=plotTo-plotFrom,plotRange=span>=48*3600000?'7d':span>=12*3600000?'24h':'6h';
+  const first = times[0], last = times.at(-1);
+  const fullTimeline = r !== '6h';
+  const plotFrom = fullTimeline || !times.length ? h.from : Math.max(h.from, times.length > 1 ? first : first - 30000);
+  const plotTo = fullTimeline || !times.length ? h.to : Math.min(h.to, times.length > 1 ? last : first + 30000);
+  const timeline = { times, from:plotFrom, to:plotTo, range:r, step:h.resolutionMs };
   const recordedDate = value => historyDate(value, h.lastAt - h.firstAt < 300000);
   const coverage = h.count ? `<p class="note history-coverage">${h.count.toLocaleString()} sample${h.count===1?'':'s'} available ${h.firstAt === h.lastAt
     ? `at ${esc(recordedDate(h.firstAt))}`
     : `from ${esc(recordedDate(h.firstAt))} to ${esc(recordedDate(h.lastAt))}`}.</p>` : '';
   return `${head}<p class="note history-window">Selected period: ${esc(historyDate(h.from))} – ${esc(historyDate(h.to))}</p>
-    <section class="card"><div class="chart-head"><h3>${m.label} (${m.unit})</h3></div>${coverage}${vals.length?chartSVG(vals,[],k,'neutral','hist',{times,from:plotFrom,to:plotTo,range:plotRange}):'<p class="empty">No saved readings in this period.</p>'}${legend(k)}</section>
+    <section class="card"><div class="chart-head"><h3>${m.label} (${m.unit})</h3></div>${coverage}${vals.length || fullTimeline ? chartSVG(vals,[],k,'neutral','hist',timeline) : ''}${!vals.length ? '<p class="empty">No saved readings in this period.</p>' : ''}${legend(k)}</section>
     <div class="stats"><div class="stat"><span>Lowest</span><b>${h.count?fmt(k,h.stats.min):'—'}</b></div><div class="stat"><span>Average</span><b>${h.count?fmt(k,h.stats.avg):'—'}</b></div><div class="stat"><span>Highest</span><b>${h.count?fmt(k,h.stats.max):'—'}</b></div></div>
     <p class="note">Saved ${h.source === 'hardware' ? 'hardware' : 'simulated'} readings${h.resolutionMs === 60000
       ? ', summarized by minute.'

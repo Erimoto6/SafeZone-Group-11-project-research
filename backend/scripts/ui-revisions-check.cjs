@@ -269,12 +269,45 @@ async function checkSavedHistory(page){
  await page.locator('[data-act=range][data-v="6h"]').click();await page.getByText('No saved readings in this period.',{exact:true}).waitFor();
  assert.deepEqual(await page.locator('.stat b').allTextContents(),['—','—','—']);
  await page.unroute('**/api/simulation/history?**',empty);
- const recent=route=>{const data=historyFixture(new URL(route.request().url()));const points=[{at:data.to-180000,value:800},{at:data.to-120000,value:1000},{at:data.to-60000,value:1200}];return route.fulfill({json:{...data,points,count:3,firstAt:points[0].at,lastAt:points[2].at,stats:{min:800,max:1200,avg:1000}}})};
+ const recent = route => {
+  const data = historyFixture(new URL(route.request().url()));
+  const points = [
+   {at:data.to-180000,value:800},
+   {at:data.to-120000,value:1000},
+   {at:data.to-60000,value:1200}
+  ];
+  return route.fulfill({json:{...data,points,count:3,firstAt:points[0].at,lastAt:points[2].at,
+   stats:{min:800,max:1200,avg:1000}}});
+ };
  await page.route('**/api/simulation/history?**',recent);
- await page.locator('[data-act=range][data-v="24h"]').click();await page.getByText(/3 samples available/).waitFor();
- assert(await page.locator('.chart .line').evaluate(el=>{const points=el.getAttribute('d').match(/[-+]?[0-9]*\.?[0-9]+/g).map(Number);const x=points.filter((_,i)=>i%2===0);return Math.max(...x)-Math.min(...x)>250}),'recent readings span the graph instead of being compressed at its right edge');
- await page.screenshot({path:'/tmp/safezone-readable-history.png'});
+ for (const [range, ticks] of [['24h', 5], ['7d', 8]]) {
+  await page.locator(`[data-act=range][data-v="${range}"]`).click();
+  await page.getByText(/3 samples available/).waitFor();
+  assert.equal(await page.locator('.chart .time-tick').count(), ticks);
+  const xs = await page.locator('.chart .line').evaluate(line =>
+   [...line.getAttribute('d').matchAll(/[ML]([\d.]+),/g)].map(match => Number(match[1])));
+  assert(Math.max(...xs) > 329 && Math.max(...xs) - Math.min(...xs) < 1,
+   'recent readings stay at the right edge of the full selected timeline');
+ }
+ await page.locator('[data-act=range][data-v="6h"]').click();
+ await page.getByText(/3 samples available/).waitFor();
+ const shortPath = await page.locator('.chart .line').getAttribute('d');
+ assert.match(shortPath, /^M42[.]0,.* L330[.]0,/, 'the six-hour view still zooms to the readings');
  await page.unroute('**/api/simulation/history?**',recent);
+
+ const gap = route => {
+  const data = historyFixture(new URL(route.request().url()));
+  const points = [{at:data.from+60000,value:800},{at:data.to-60000,value:1100}];
+  return route.fulfill({json:{...data,points,count:2,firstAt:points[0].at,lastAt:points[1].at,
+   stats:{min:800,max:1100,avg:950}}});
+ };
+ await page.route('**/api/simulation/history?**',gap);
+ await page.locator('[data-act=range][data-v="24h"]').click();
+ await page.getByText(/2 samples available/).waitFor();
+ const disconnectedPath = await page.locator('.chart .line').getAttribute('d');
+ assert.equal(disconnectedPath.split('M').length - 1, 2);
+ assert(!disconnectedPath.includes('L'), 'the chart does not draw a line across missing readings');
+ await page.unroute('**/api/simulation/history?**',gap);
 }
 
 async function checkPasswordVisibility(page){
