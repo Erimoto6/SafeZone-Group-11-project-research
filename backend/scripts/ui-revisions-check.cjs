@@ -284,9 +284,14 @@ async function checkSavedHistory(page){
   await page.locator(`[data-act=range][data-v="${range}"]`).click();
   await page.getByText(/3 samples available/).waitFor();
   assert.equal(await page.locator('.chart .time-tick').count(), ticks);
+  assert(await page.locator('.chart .time-tick').evaluateAll(labels => {
+   const bounds = labels.map(label => label.getBoundingClientRect());
+   return bounds.every((label, index) => !index || bounds[index - 1].right < label.left);
+  }), 'timeline labels fit without overlapping');
   const xs = await page.locator('.chart .line').evaluate(line =>
    [...line.getAttribute('d').matchAll(/[ML]([\d.]+),/g)].map(match => Number(match[1])));
-  assert(Math.max(...xs) > 329 && Math.max(...xs) - Math.min(...xs) < 1,
+  const rightTick = Number(await page.locator('.chart .time-tick').last().getAttribute('x'));
+  assert(Math.max(...xs) > rightTick - 1 && Math.max(...xs) - Math.min(...xs) < 1,
    'recent readings stay at the right edge of the full selected timeline');
  }
  await page.locator('[data-act=range][data-v="6h"]').click();

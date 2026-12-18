@@ -494,7 +494,7 @@ const historyDate = (time, seconds = false) => new Date(time).toLocaleString(und
 function chartSVG(vals, labels, k, cls, id, window=null) {
   if (!vals.length && !window) return '<p class="empty">Waiting for recorded readings.</p>';
   const m = METRICS[k]; const th = S.limits[k];
-  const W = 340, H = 150, L = 42, R = 10, T = 12, B = 26;
+  const W = 340, H = 150, L = 42, R = window?.range === '7d' ? 18 : 10, T = 12, B = 26;
   let lo = Math.min(m.axis[0], ...vals), hi = Math.max(m.axis[1], ...vals, th.limit);
   lo = Math.floor(lo / m.step) * m.step; hi = Math.ceil(hi / m.step) * m.step;
   const x = i => L + (W - L - R) * (window ? (window.times[i]-window.from)/(window.to-window.from) : vals.length > 1 ? i / (vals.length - 1) : 0.5);
@@ -523,7 +523,7 @@ function chartSVG(vals, labels, k, cls, id, window=null) {
     const divisions = window.range === '7d' ? 7 : window.range === '24h' ? 4 : 2;
     xl = Array.from({ length: divisions + 1 }, (_, i) => {
       const fraction = i / divisions;
-      const anchor = i === 0 ? 'start' : i === divisions ? 'end' : 'middle';
+      const anchor = window.range === '7d' ? 'middle' : i === 0 ? 'start' : i === divisions ? 'end' : 'middle';
       const at = window.from + (window.to - window.from) * fraction;
       return `<text class="ax time-tick" x="${L + (W - L - R) * fraction}" y="${H - 7}" text-anchor="${anchor}">${esc(historyTime(at, window.range, window.to - window.from < 300000))}</text>`;
     }).join('');
