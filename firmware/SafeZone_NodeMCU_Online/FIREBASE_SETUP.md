@@ -24,3 +24,8 @@ The NodeMCU writes readings to Firebase Realtime Database. The SafeZone backend 
 5. In **Realtime Database → Data → core → hardware_latest → [Room 101 internal key]**, check that `observed_ms` advances. After you see it advance, stop the old Windows forwarder and check it advances again. Check the Room 101 timestamp on the Render dashboard too.
 
 Threshold changes are picked up on the next successful settings poll, normally within about 30 seconds. The two Firebase credential fields can stay empty to use the existing firmware connection. Actual mist switching requires confirming the dedicated relay's PCF8574 control pin and active-low wiring before changing `HUMIDIFIER_PCF_PIN`. Once it is configured, test both switch positions against the physical humidifier.
+
+
+## Check the board's Firebase status
+
+In direct mode, the LCD's top line reports the Firebase connection. `FB: Reading sent` means Firebase accepted a reading. `FB: Check login` means Firebase rejected the device email or password. A message beginning with `FB: Login`, `FB: Room` or `FB: Send` followed by an HTTP, TLS or network code identifies the stage to check. The LCD shows status codes without printing credentials or tokens.

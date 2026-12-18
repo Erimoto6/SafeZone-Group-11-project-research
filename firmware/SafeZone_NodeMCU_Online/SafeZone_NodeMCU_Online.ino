@@ -615,7 +615,7 @@ void updateCO2LED() {
 }
 
 void updateLCD() {
-  lcdLine(0, "SmartClassroom");
+  lcdLine(0, firebaseEnabled() ? firebaseStatus : "SmartClassroom");
   time_t now = time(nullptr);
   char stamp[21];
   if (now > 1700000000) {
