@@ -2,7 +2,7 @@
 
 SafeZone is a classroom monitoring app for temperature, humidity, carbon dioxide (CO₂), simulated exhaust fan operation. Admins configure rooms and thresholds, run simulations and manage accounts. Students and faculty view room readings and alerts.
 
-This branch, **Test-ni-eleyn**, uses a shared Node.js/Express backend and MySQL/MariaDB database. The backend serves the browser app and API from the same address. An Android APK bundles the frontend and connects to that backend. Login, saved data and shared simulations require a running backend and database.
+The **safezone-realtime-database** branch serves the browser app and API from a shared Node.js/Express backend on Render, with Firebase Realtime Database as its data store. An Android APK can bundle the same frontend and connect to the hosted API. See [Room 101 firmware setup](firmware/SafeZone_NodeMCU_Online/FIREBASE_SETUP.md) to connect the NodeMCU directly to Firebase.
 
 ## Project structure
 
@@ -16,7 +16,7 @@ This branch, **Test-ni-eleyn**, uses a shared Node.js/Express backend and MySQL/
 
 Keep the detailed [backend instructions](backend/README.md) and [database instructions](database/README.md). This README consolidates the former continuation, shared simulation and research revision guides.
 
-## Set up a new installation
+## Set up a local MySQL installation
 
 You need Node.js/npm, MySQL or MariaDB (for example, XAMPP), and a browser. Android packaging also needs the root project's Capacitor dependencies, Android Studio and an Android project.
 
@@ -203,7 +203,7 @@ For Vercel deployment, use branch `Test-ni-eleyn`, Root Directory `vercel-email-
 
 Local checks: `npm ci --prefix backend`, `npm ci --prefix vercel-email-test`, then `node --test backend/test/*.test.js` and `npm test --prefix vercel-email-test`. These use simulated email delivery; installed-APK and real-inbox verification remain separate checks. The database-backed test scripts in `backend/scripts` require an isolated test database.
 
-Dependencies, generated Android assets/build output, `.env` files, `.vercel` configuration and signing material are excluded from Git. Install dependencies locally rather than committing `node_modules`. Flutter development remains on the separate `flutter-version` branch.
+Dependencies, generated Android assets/build output, `.env` files, `.vercel` configuration and signing material are excluded from Git. Install dependencies locally rather than committing `node_modules`.
 
 All admins can permanently delete a student from **Manage Users → Student Accounts → course → section → trash icon** after explicit confirmation. Active and previously deactivated students are listed with their status. Deletion frees the account email/phone for registration, revokes existing sessions, and deletes the linked SMS contact, recovery Gmail and password reset codes. Notification history remains detached from the account. Faculty/admin accounts cannot be deleted through this action. No additional database migration is needed.
 

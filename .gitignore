@@ -24,3 +24,11 @@ Thumbs.db
 
 # Vercel local project settings
 .vercel/
+
+# Private Arduino device credentials
+SafeZoneDeviceSecrets.h
+
+# Generated Flutter tooling files
+.dart_tool/
+.flutter-plugins-dependencies
+*.iml

@@ -172,6 +172,8 @@ function createRealtimeSimulation(database = realtimeDatabase()) {
     async read() {
       const data = await load();
       const groups = groupsOf(data);
+      const hardwareEnabled = process.env.HARDWARE_DIRECT_FIREBASE === 'true' ||
+        process.env.HARDWARE_FORWARD_KEY?.length >= 32;
       return { source: 'simulation', thresholds: thresholdsOf(data),
         fanTrigger: data.settings?.fan_trigger?.setting_value || 'exceeded',
         rooms: cells(data).map(room => {
@@ -182,7 +184,7 @@ function createRealtimeSimulation(database = realtimeDatabase()) {
           return { id, name: 'Room ' + room.room_no, floor: room.floor_no, lights: room.lights,
             wattsPerLight: Number(room.watts_per_light), fanWatts: Number(room.fan_watts),
             devices, lightsOn: groups.has(id) ? totals(devices).lightsOn : Math.round(room.lights * 0.75),
-            hardware: process.env.HARDWARE_FORWARD_KEY?.length >= 32 ? data.hardware_latest?.[id] || null : null,
+            hardware: hardwareEnabled ? data.hardware_latest?.[id] || null : null,
             reading: Object.fromEntries(KEYS.map(key => [key,Number(state[key])])),
             levels: Object.fromEntries(KEYS.map(key => [key,state[fields(key)]])),
             electricity: { lightsKwh:Number(energy.lights_kwh || 0), fanKwh:Number(energy.fan_kwh || 0),

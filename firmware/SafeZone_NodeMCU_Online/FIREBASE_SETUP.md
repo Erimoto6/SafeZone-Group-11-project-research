@@ -1,0 +1,26 @@
+# Connect Room 101 directly to Firebase
+
+The NodeMCU writes readings to Firebase Realtime Database. The SafeZone backend on Render reads them and saves changes to thresholds and mist commands. After the setup and USB upload, the NodeMCU needs power and its own internet connection. The laptop can be off.
+
+## Firebase Console
+
+1. Open project **safezone-e2f6b**. In **Authentication → Sign-in method**, enable **Email/Password**. In **Users**, add a dedicated account for the Room 101 controller and copy its **User UID**. Use a password dedicated to this device.
+2. In **Realtime Database → Data**, expand **core → rooms** and find the entry whose `room_no` is the number `101`. Note the key above that room's fields. The key is the internal room ID.
+3. Under the database root, add `device_auth`. Add the following two values inside it as **strings**.
+
+   | Key | String value |
+   | --- | --- |
+   | `room101_uid` | The dedicated account's Firebase User UID |
+   | `room101_id` | The Room 101 internal key from step 2 |
+
+4. In **Realtime Database → Rules**, back up the current rules. Compare them with [the rules for direct device access](../../database/realtime-database.rules.json) and publish the updated rules. If the project has custom rules beyond the repository version, retain those changes when applying the new Room 101 rules.
+
+## Arduino IDE
+
+1. Open `SafeZone_NodeMCU_Online.ino` with `SafeZoneTrust.h` and `SafeZoneFirebase.h` in the same sketch folder. Copy `SafeZoneDeviceSecrets.h.example` to `SafeZoneDeviceSecrets.h` if the private header is absent.
+2. In the private header, fill in the dedicated Firebase email and password between the quotes and save. This file belongs on the computer used to upload the sketch. The sketch already includes the project's public Firebase Web API key and database URL.
+3. Select **NodeMCU 1.0 (ESP-12E Module)** and click **Verify**. Connect the NodeMCU via USB, select its COM port and click **Upload**. If Wi-Fi needs setting up, use the SafeZone setup portal to connect the board to a 2.4 GHz network with internet access. Direct mode uses the credentials from the private header.
+4. In the SafeZone service on Render, add the environment variable `HARDWARE_DIRECT_FIREBASE=true` and deploy the Realtime Database branch if needed. If the existing hardware forwarding key is already configured, the dashboard can also display readings through that existing setting.
+5. In **Realtime Database → Data → core → hardware_latest → [Room 101 internal key]**, check that `observed_ms` advances. After you see it advance, stop the old Windows forwarder and check it advances again. Check the Room 101 timestamp on the Render dashboard too.
+
+Threshold changes are picked up on the next successful settings poll, normally within about 30 seconds. The two Firebase credential fields can stay empty to use the existing firmware connection. Actual mist switching requires confirming the dedicated relay's PCF8574 control pin and active-low wiring before changing `HUMIDIFIER_PCF_PIN`. Once it is configured, test both switch positions against the physical humidifier.

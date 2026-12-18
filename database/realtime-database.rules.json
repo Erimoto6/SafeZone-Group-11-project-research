@@ -26,12 +26,58 @@
         ".indexOn": [
           "user_id"
         ]
+      },
+      "thresholds": {
+        ".read": "auth != null && auth.uid === root.child('device_auth/room101_uid').val()"
+      },
+      "humidifier_commands": {
+        "$roomId": {
+          ".read": "auth != null && auth.uid === root.child('device_auth/room101_uid').val() && $roomId === root.child('device_auth/room101_id').val() && root.child('core/rooms').child($roomId).child('room_no').val() === 101"
+        }
+      },
+      "hardware_latest": {
+        "$roomId": {
+          ".write": "auth != null && auth.uid === root.child('device_auth/room101_uid').val() && $roomId === root.child('device_auth/room101_id').val() && root.child('core/rooms').child($roomId).child('room_no').val() === 101 && newData.exists() && (!data.child(\"observed_ms\").exists() || newData.child(\"observed_ms\").val() > data.child(\"observed_ms\").val())",
+          ".validate": "newData.hasChildren(['room_id', 'observed_ms']) && (newData.hasChild('temperature') || newData.hasChild('humidity') || newData.hasChild('co2_ppm') || newData.hasChild('mq135_raw')) && newData.hasChild('humidifier_on') === newData.hasChild('humidifier_session')",
+          "room_id": {
+            ".validate": "newData.isNumber() && newData.val() === root.child('core/rooms').child($roomId).child('id').val()"
+          },
+          "observed_ms": {
+            ".validate": "newData.isNumber() && newData.val() >= now - 60000 && newData.val() <= now + 60000 && newData.val() % 1 === 0"
+          },
+          "temperature": {
+            ".validate": "newData.isNumber() && newData.val() >= -40 && newData.val() <= 100"
+          },
+          "humidity": {
+            ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 100"
+          },
+          "co2_ppm": {
+            ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 100000"
+          },
+          "mq135_raw": {
+            ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 65535 && newData.val() % 1 === 0"
+          },
+          "humidifier_on": {
+            ".validate": "newData.isBoolean()"
+          },
+          "humidifier_session": {
+            ".validate": "newData.isString() && newData.val().matches(/^[a-f0-9]{16}$/)"
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
       }
     },
     "reading_hourly": {
       ".indexOn": [
         "room_id"
       ]
+    },
+    "device_auth": {
+      "room101_id": {
+        ".read": "auth != null && auth.uid === root.child('device_auth/room101_uid').val()"
+      }
     }
   }
 }

@@ -466,6 +466,39 @@ void configureTls(BearSSL::WiFiClientSecure &client) {
   client.setTrustAnchors(&roots);
 }
 
+bool ensureHumidifierSession() {
+  if (HUMIDIFIER_PCF_PIN < 0) return false;
+  if (!humidifierSession[0]) {
+    snprintf(humidifierSession, sizeof(humidifierSession), "%08lx%08lx",
+             (unsigned long)ESP.random(), (unsigned long)ESP.random());
+  }
+  return true;
+}
+
+void applyHumidifierCommand(bool on) {
+  // A response arriving after a local disconnect timeout cannot revive an old command.
+  serviceHumidifier(millis());
+  if (!humidifierSession[0]) return;
+  lastHumidifierContact = millis();
+  humidifierDemand = on;
+  writeExpanderOutputs();
+}
+
+void applyOnlineLimits(JsonVariantConst thresholds, const char *warnKey, const char *limitKey) {
+  const char *metrics[] = { "temp", "hum", "co2" };
+  Limits updated[3];
+  for (int i = 0; i < 3; i++) {
+    auto row = thresholds[metrics[i]];
+    if (!row[warnKey].is<float>() || !row[limitKey].is<float>()) return;
+    updated[i] = { row[warnKey].as<float>(), row[limitKey].as<float>() };
+    if (!(updated[i].warn < updated[i].limit)) return;
+  }
+  memcpy(onlineLimits, updated, sizeof(onlineLimits));
+  hasOnlineLimits = true;
+}
+
+#include "SafeZoneFirebase.h"
+
 void refreshOnlineLimits(unsigned long now) {
   if (WiFi.status() != WL_CONNECTED || apiBaseUrl() != ONLINE_BASE ||
       strlen(cfg.deviceApiKey) < 32 || time(nullptr) < 1700000000) return;
@@ -476,11 +509,7 @@ void refreshOnlineLimits(unsigned long now) {
   configureTls(client);
   HTTPClient http;
   String url = String(ONLINE_BASE) + "/api/iot/config";
-  if (HUMIDIFIER_PCF_PIN >= 0) {
-    if (!humidifierSession[0]) {
-      snprintf(humidifierSession, sizeof(humidifierSession), "%08lx%08lx",
-               (unsigned long)ESP.random(), (unsigned long)ESP.random());
-    }
+  if (ensureHumidifierSession()) {
     url += "?humidifier_session=";
     url += humidifierSession;
   }
@@ -491,30 +520,9 @@ void refreshOnlineLimits(unsigned long now) {
     JsonDocument json;
     if (!deserializeJson(json, http.getString())) {
       if (HUMIDIFIER_PCF_PIN >= 0 && json["humidifier_on"].is<bool>()) {
-        // A response arriving after a local disconnect timeout cannot revive an old command.
-        serviceHumidifier(millis());
-        if (humidifierSession[0]) {
-          lastHumidifierContact = millis();
-          humidifierDemand = json["humidifier_on"].as<bool>();
-          writeExpanderOutputs();
-        }
+        applyHumidifierCommand(json["humidifier_on"].as<bool>());
       }
-      const char *metrics[] = { "temp", "hum", "co2" };
-      Limits updated[3];
-      bool valid = true;
-      for (int i = 0; i < 3; i++) {
-        auto row = json["thresholds"][metrics[i]];
-        if (!row["warn"].is<float>() || !row["limit"].is<float>()) {
-          valid = false;
-          break;
-        }
-        updated[i] = { row["warn"].as<float>(), row["limit"].as<float>() };
-        if (!(updated[i].warn < updated[i].limit)) valid = false;
-      }
-      if (valid) {
-        memcpy(onlineLimits, updated, sizeof(onlineLimits));
-        hasOnlineLimits = true;
-      }
+      applyOnlineLimits(json["thresholds"], "warn", "limit");
     }
   }
   http.end();
@@ -716,12 +724,15 @@ void loop() {
     criticalPending = "";
   }
 
-  if (now - lastUploadMs >= UPLOAD_INTERVAL_MS) {
-    lastUploadMs = now;
-    uploadReading();
+  if (firebaseEnabled()) {
+    serviceFirebase(millis());
+  } else {
+    if (now - lastUploadMs >= UPLOAD_INTERVAL_MS) {
+      lastUploadMs = now;
+      uploadReading();
+    }
+    refreshOnlineLimits(millis());
   }
-
-  refreshOnlineLimits(millis());
 
   if (now - lastLcdMs >= LCD_INTERVAL_MS) {
     lastLcdMs = now;
