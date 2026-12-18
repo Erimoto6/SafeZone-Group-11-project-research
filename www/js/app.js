@@ -559,9 +559,9 @@ function ventCard(control) {
 function humidifierCard(room) {
   const hardware = room.hardware;
   const on = hardware?.humidifier_on;
-  const demo = typeof on !== 'boolean';
-  const stale = !demo && isHardwareStale(hardware);
-  const status = demo ? 'OFF · Demo' : stale ? 'Stale' : on ? 'ON' : 'OFF';
+  const hasStatus = typeof on === 'boolean';
+  const stale = hasStatus && isHardwareStale(hardware);
+  const status = !hasStatus ? 'Status unavailable' : stale ? 'Stale' : on ? 'ON' : 'OFF';
   const style = stale ? 'stale' : on === true ? 'normal' : 'idle';
   return `<article class="card humidifier-card"><div class="s-head"><span class="ico ico-hum">${I.drop}</span>Mist humidifier</div>
     <span class="chip ${style}">${status}</span></article>`;
@@ -762,7 +762,7 @@ function monitorView() {
     <p class="note">Saved demo readings, summarized by minute. ${h.count?`${h.count.toLocaleString()} sample${h.count===1?'':'s'} available from ${esc(historyDate(h.firstAt))} to ${esc(historyDate(h.lastAt))}.`:'History starts collecting after saved history is enabled on the server.'} Older unsaved readings cannot be recovered.</p>${monitoringLinks()}`;
 }
 
-const DEVICE_NAMES = {exhaust_fan:'Exhaust fan',esp8266:'Microcontroller',temp_sensor:'Temperature sensor',hum_sensor:'Humidity sensor',co2_sensor:'CO₂ sensor',wifi:'Wi-Fi module',sms_module:'SMS module',power_meter:'Electricity meter'};
+const DEVICE_NAMES = {exhaust_fan:'Exhaust fan',humidifier:'Mist humidifier',esp8266:'Microcontroller',temp_sensor:'Temperature sensor',hum_sensor:'Humidity sensor',co2_sensor:'CO₂ sensor',wifi:'Wi-Fi module',sms_module:'SMS module',power_meter:'Electricity meter'};
 const deviceLabel = d => d.type === 'esp8266' ? d.label.replace(/NodeMCU V3 ESP8266/gi, 'Microcontroller') : d.label;
 const FAN_NAMES = {unspecified:'Not specified',wall:'Wall-mounted',window:'Window-mounted',ceiling:'Ceiling-mounted',inline:'Inline duct'};
 function statusView() {

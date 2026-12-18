@@ -1,5 +1,5 @@
 const { HttpError } = require('./http');
-const TYPES = ['exhaust_fan','esp8266','temp_sensor','hum_sensor','co2_sensor','wifi','sms_module','power_meter'];
+const TYPES = ['exhaust_fan','humidifier','esp8266','temp_sensor','hum_sensor','co2_sensor','wifi','sms_module','power_meter'];
 const FAN_TYPES = ['unspecified','wall','window','ceiling','inline'];
 function validate(devices) {
   if (!Array.isArray(devices) || devices.length > 50) throw new HttpError(400, 'Use at most 50 device groups per room.');

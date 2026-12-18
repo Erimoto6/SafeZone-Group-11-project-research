@@ -94,6 +94,12 @@ test('Realtime Database mode signs in, updates simulation and shows a live hardw
     assert.equal(state.rooms[1].vent_mode,'manual');
     await app.locals.simulation.advance(now+2500, startTime);
     assert.ok(state.electricity_usage[1].fan_kwh > 0);
+    const created = await send('/api/rooms','POST',{
+      floor:1, roomNo:102, devices:[{ type:'humidifier', label:'Mist humidifier', quantity:1 }]
+    },auth);
+    assert.equal(created.status,201);
+    const list = await (await send('/api/rooms','GET',undefined,auth)).json();
+    assert.equal(list.rooms.find(room => room.roomNo === 102).devices[0].type,'humidifier');
   } finally {
     server.close();
   }
