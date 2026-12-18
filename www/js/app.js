@@ -376,6 +376,11 @@ function applyShared(shared, alerts) {
     }
     Object.assign(room, { name: state.name, floor: state.floor, lights: state.lights, lightWatts: state.wattsPerLight, fanWatts: state.fanWatts });
     room.hardware = state.hardware || null;
+    const observed = Number(room.hardware?.observed_ms);
+    if (Number.isFinite(observed) && observed > (room.hardwareSamples.at(-1)?.observed_ms || 0)) {
+      room.hardwareSamples.push(room.hardware);
+      if (room.hardwareSamples.length > 40) room.hardwareSamples.shift();
+    }
     room.observed=true;room.updatedAt=state.updatedAt;
     room.reading = state.reading; room.levels = state.levels; room.electricity = state.electricity;
     room.devices = state.devices || []; room.lightsOn = state.lightsOn;
@@ -393,8 +398,8 @@ function applyShared(shared, alerts) {
   const latest=Math.max(0,...scoped.map(a=>a.id));
   const previous=alertWatermarks.get(S.roomId);
   const fresh=previous===undefined?[]:scoped.filter(a=>a.id>previous && ['warning','exceeded'].includes(a.type));
-  if (S.screen!=='alerts' && fresh.length) {
-    S.unread+=fresh.length;
+  if (fresh.length) {
+    if (S.screen !== 'alerts') S.unread += fresh.length;
     toast(`${cur().name}: ${fresh.length===1?fresh[0].title.replace(/^Demo:\s*/, ''):fresh.length+' new condition alerts'}`);
   }
   alertWatermarks.set(S.roomId,Math.max(previous||0,latest));
@@ -429,6 +434,7 @@ async function pollShared() {
 const roomBase = r => ({ temp: BASE.temp + r.off.temp, hum: BASE.hum + r.off.hum, co2: BASE.co2 + r.off.co2 });
 const isHardwareStale = reading => Boolean(reading && Date.now() - Number(reading.observed_ms) > 120000);
 const hardwareField = { temp: 'temperature', hum: 'humidity', co2: 'co2_ppm' };
+const roomMetric = (room, metric) => room.hardware ? room.hardware[hardwareField[metric]] : room.reading[metric];
 const hardwareLevel = (reading, metric) => {
   if (isHardwareStale(reading)) return 'stale';
   const value = reading[hardwareField[metric]];
@@ -452,7 +458,7 @@ function makeRoom(cfg) {
     other: 50 + rnd() * 90,
     vent: { mode: cfg.mode === 'manual' ? 'manual' : 'auto', on: false }, scenario: null, simStart: null,
     levels: { temp: 'normal', hum: 'normal', co2: 'normal' }, prevWorst: 0,
-    buf: { t: [], temp: [], hum: [], co2: [] }
+    buf: { t: [], temp: [], hum: [], co2: [] }, hardwareSamples: []
   };
   r.lightsOn = Math.round(r.lights * 0.75);
   r.reading = roomBase(r);
@@ -461,7 +467,7 @@ function makeRoom(cfg) {
 
 /* The live buffer stays small; History loads saved server summaries. */
 function mulberry(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
-const historyKey = () => [S.roomId,S.mon.metric,S.mon.range].join(':');
+const historyKey = () => [S.roomId,S.mon.metric,S.mon.range,cur()?.hardware ? 'hardware' : 'simulation'].join(':');
 let historyRequest=0;
 async function loadHistory(force=false) {
   const key=historyKey(),previous=S.savedHistory;
@@ -536,7 +542,7 @@ function sensorCard(k) {
   const m = METRICS[k];
   const hardware = cur().hardware;
   const raw = hardware && k === 'co2' && hardware.co2_ppm == null ? hardware.mq135_raw : null;
-  const value = hardware ? hardware[hardwareField[k]] : S.reading[k];
+  const value = roomMetric(cur(), k);
   const stale = isHardwareStale(hardware);
   const level = hardware ? hardwareLevel(hardware, k) : S.levels[k];
   const label = stale ? 'Stale' : (value == null ? (raw == null ? 'Unavailable' : 'Raw sensor') : LV[level]);
@@ -659,12 +665,13 @@ function readingStatus(value,limits) {
 }
 function overviewStatus(room,limits) {
   if(!room.observed)return 'unknown';
-  const levels=['temp','co2'].map(k=>readingStatus(room.reading[k],limits[k]));
+  if(isHardwareStale(room.hardware))return 'stale';
+  const levels=['temp','co2'].map(k=>readingStatus(roomMetric(room,k),limits[k]));
   return levels.includes('unknown')?'unknown':levels.includes('exceeded')?'exceeded':levels.includes('warning')?'warning':'normal';
 }
 function overviewView() {
   const rooms=S.rooms.filter(r=>S.overviewFloor==='all'||r.floor===Number(S.overviewFloor));
-  return `<label class="f" for="overview-floor">Floor</label><select id="overview-floor"><option value="all">All floors</option>${floorList().map(f=>`<option value="${f}" ${String(f)===S.overviewFloor?'selected':''}>${floorName(f)}</option>`).join('')}</select><div class="room-table-scroll" role="region" aria-label="Classroom readings" tabindex="0"><table class="room-overview-table"><caption>Classroom environmental readings</caption><thead><tr><th scope="col">Room Number</th><th scope="col">Temperature</th><th scope="col">Carbon Dioxide (CO₂)</th><th scope="col">Status</th></tr></thead><tbody>${rooms.map(r=>{const status=overviewStatus(r,S.limits);return `<tr class="room-state-${status}"><th scope="row"><button class="linkbtn" data-act="monitorRoom" data-v="${r.id}">${esc(r.name)}</button></th><td>${r.observed&&r.reading.temp!=null?withUnit('temp',Number(r.reading.temp)):'—'}</td><td>${r.observed&&r.reading.co2!=null?withUnit('co2',Number(r.reading.co2)):'—'}</td><td><span class="chip ${status}">${status==='unknown'?'Awaiting data':LV[status]}</span></td></tr>`;}).join('')}</tbody></table></div>`;
+  return `<label class="f" for="overview-floor">Floor</label><select id="overview-floor"><option value="all">All floors</option>${floorList().map(f=>`<option value="${f}" ${String(f)===S.overviewFloor?'selected':''}>${floorName(f)}</option>`).join('')}</select><div class="room-table-scroll" role="region" aria-label="Classroom readings" tabindex="0"><table class="room-overview-table"><caption>Classroom environmental readings</caption><thead><tr><th scope="col">Room Number</th><th scope="col">Temperature</th><th scope="col">Carbon Dioxide (CO₂)</th><th scope="col">Status</th></tr></thead><tbody>${rooms.map(r=>{const status=overviewStatus(r,S.limits), temp=roomMetric(r,'temp'), co2=roomMetric(r,'co2');return `<tr class="room-state-${status}"><th scope="row"><button class="linkbtn" data-act="monitorRoom" data-v="${r.id}">${esc(r.name)}</button></th><td>${r.observed&&temp!=null?withUnit('temp',Number(temp)):'—'}</td><td>${r.observed&&co2!=null?withUnit('co2',Number(co2)):'—'}</td><td><span class="chip ${status}">${status==='unknown'?'Awaiting data':status==='stale'?'Stale':LV[status]}</span></td></tr>`;}).join('')}</tbody></table></div>`;
 }
 let analyticsRequest = 0;
 async function loadTemperatureAnalytics() {
@@ -772,10 +779,17 @@ function monitorView() {
   const seg = `<div class="seg" role="group" aria-label="View"><button data-act="view" data-v="live" aria-pressed="${live}">Real-time</button><button data-act="view" data-v="history" aria-pressed="${!live}">History</button></div>`;
   const controls = `<div class="monitor-room-context">${roomBar(true)}</div>${S.role === 'admin' ? `<div class="monitor-utilities ${FEATURES.fanEnergy?'':'fan-only'}">${ventCard(true)}${FEATURES.fanEnergy?powerCard(false,true):''}</div>` : ''}${seg}`;
   if (live) {
-    const labels = S.buf.t.map(t => tSec(new Date(t)));
+    const room = cur(), hardware = room.hardware;
+    const field = hardwareField[k];
+    const samples = hardware ? room.hardwareSamples.filter(row => row[field] != null && Number.isFinite(Number(row[field]))) : [];
+    const times = hardware ? samples.map(row => Number(row.observed_ms)) : S.buf.t;
+    const values = hardware ? samples.map(row => Number(row[field])) : S.buf[k];
+    const value = roomMetric(room, k);
+    const level = hardware ? hardwareLevel(hardware, k) : S.levels[k];
+    const status = level === 'stale' ? 'Stale' : level === 'idle' ? 'Unavailable' : LV[level];
     return `${controls}${metricChips()}
-      <section class="card chart-card" style="margin-top:0"><div class="chart-head"><h3>${m.label}: ${withUnit(k,S.reading[k])}</h3><span class="chip ${S.levels[k]}">${LV[S.levels[k]]}</span></div>
-      ${chartSVG(S.buf[k], labels, k, S.levels[k], 'live')}${legend(k)}</section>${monitoringLinks()}`;
+      <section class="card chart-card" style="margin-top:0"><div class="chart-head"><h3>${m.label}: ${value != null && Number.isFinite(Number(value)) ? withUnit(k, Number(value)) : '—'}</h3><span class="chip ${level}">${status}</span></div>
+      ${hardware ? hardwareReadingStatus(hardware) : ''}${chartSVG(values, times.map(t => tSec(new Date(t))), k, level, 'live')}${legend(k)}</section>${monitoringLinks()}`;
   }
   const r = S.mon.range, state=S.savedHistory.key===historyKey()?S.savedHistory:null, h=state?.data;
   const rc = `<div class="mini-chips" role="group" aria-label="Time range">${[['6h', 'Last 6 hours'], ['24h', 'Last 24 hours'], ['7d', 'Last 7 days']].map(([id, l]) => `<button data-act="range" data-v="${id}" aria-pressed="${r === id}">${l}</button>`).join('')}</div>`;
@@ -790,7 +804,7 @@ function monitorView() {
   return `${head}<p class="note history-window">Selected period: ${esc(historyDate(h.from))} – ${esc(historyDate(h.to))}</p>
     <section class="card"><div class="chart-head"><h3>${m.label} (${m.unit})</h3></div>${vals.length?'<p class="note history-coverage">Graph zoomed to the available recorded readings.</p>':''}${vals.length?chartSVG(vals,[],k,'neutral','hist',{times,from:plotFrom,to:plotTo,range:plotRange}):'<p class="empty">No saved readings in this period.</p>'}${legend(k)}</section>
     <div class="stats"><div class="stat"><span>Lowest</span><b>${h.count?fmt(k,h.stats.min):'—'}</b></div><div class="stat"><span>Average</span><b>${h.count?fmt(k,h.stats.avg):'—'}</b></div><div class="stat"><span>Highest</span><b>${h.count?fmt(k,h.stats.max):'—'}</b></div></div>
-    <p class="note">Saved simulated readings, summarized by minute. ${h.count?`${h.count.toLocaleString()} sample${h.count===1?'':'s'} available from ${esc(historyDate(h.firstAt))} to ${esc(historyDate(h.lastAt))}.`:'History starts collecting after saved history is enabled on the server.'} Older unsaved readings cannot be recovered.</p>${monitoringLinks()}`;
+    <p class="note">Saved ${h.source === 'hardware' ? 'hardware' : 'simulated'} readings, summarized by minute. ${h.count?`${h.count.toLocaleString()} sample${h.count===1?'':'s'} available from ${esc(historyDate(h.firstAt))} to ${esc(historyDate(h.lastAt))}.`:h.source === 'hardware' ? 'Waiting for the first saved hardware reading.' : 'History starts collecting after saved history is enabled on the server.'}</p>${monitoringLinks()}`;
 }
 
 const DEVICE_NAMES = {exhaust_fan:'Exhaust fan',humidifier:'Mist humidifier',esp8266:'Microcontroller',temp_sensor:'Temperature sensor',hum_sensor:'Humidity sensor',co2_sensor:'CO₂ sensor',wifi:'Wi-Fi module',sms_module:'SMS module',power_meter:'Electricity meter'};
@@ -971,18 +985,22 @@ function vWelcomeView() {
 }
 
 function vReg1View() {
-  return `<div class="splash auth">${authBack('vWelcome')}<div class="auth-in">
+  return `<div class="splash auth signup-details">${authBack('vWelcome')}<div class="auth-in">
     ${circle('mail')}
     <h2>Create Account</h2>
-    <p class="tag-line" style="margin-bottom:20px">Register with your PUP web mail and mobile number.</p>
-    <form id="v-reg1-form" style="width:100%" novalidate>
-      <label class="flabel" for="email">PUP Web Mail</label>
-      ${emailInput('email', S.reg.email || '')}
-      <p class="hint">${emailHintHtml}</p>
-      <label class="flabel" for="phone">Mobile Number</label>
-      ${phoneInput()}
-      <p class="hint">Enter a valid Philippine mobile number (e.g. 09XXXXXXXXX)</p>
-      <div id="registration-profile" class="stack" ${emailKind(S.reg.email)==='faculty'?'hidden':''}>${profileFields('reg',S.reg)}</div>
+    <p class="tag-line">Register with your PUP webmail and mobile number.</p>
+    <form id="v-reg1-form" novalidate>
+      <div>
+        <label class="flabel" for="email">PUP Webmail</label>
+        ${emailInput('email', S.reg.email || '')}
+        <p class="hint">${emailHintHtml}</p>
+      </div>
+      <div>
+        <label class="flabel" for="phone">Mobile Number</label>
+        ${phoneInput()}
+        <p class="hint">Use an 11-digit number starting with 09.</p>
+      </div>
+      <div id="registration-profile" ${emailKind(S.reg.email)==='faculty'?'hidden':''}>${profileFields('reg',S.reg)}</div>
       ${errLine()}
       <button class="btn" type="submit">Next</button>
     </form>

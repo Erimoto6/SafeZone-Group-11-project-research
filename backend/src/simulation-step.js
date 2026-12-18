@@ -8,6 +8,14 @@ const LABELS = { temp: 'Temperature', hum: 'Humidity', co2: 'CO₂' };
 const rank = { normal: 0, warning: 1, exceeded: 2 };
 const level = (value, t) => value >= t.limit ? 'exceeded' : value >= t.warn ? 'warning' : 'normal';
 
+function thresholdAlert(metric, value, threshold, type) {
+  return {
+    type, metric, value,
+    title: type === 'warning' ? `${LABELS[metric]} Near Limit` : `High ${LABELS[metric]} Level`,
+    body: `${LABELS[metric]} reached ${value.toFixed(metric === 'temp' ? 1 : 0)}. Warning: ${threshold.warn}; limit: ${threshold.limit}.`
+  };
+}
+
 function stepRoom(s, thresholds, need, devices, now, startedAt) {
   const previousWorst = Math.max(...KEYS.map(k => rank[s[k + '_level']]));
   const oldFan = !!s.fan_on;
@@ -32,9 +40,10 @@ function stepRoom(s, thresholds, need, devices, now, startedAt) {
       s[k] += (target - s[k]) * 0.18;
     }
     const next = level(s[k], t);
-    if (rank[next] > rank[s[k + '_level']]) events.push({ type: next, metric: k, value: s[k],
-      title: next === 'warning' ? `${LABELS[k]} Near Limit` : `High ${LABELS[k]} Level`,
-      body: `${LABELS[k]} reached ${s[k].toFixed(k === 'temp' ? 1 : 0)}. Warning: ${t.warn}; limit: ${t.limit}. No SMS was sent.` });
+    if (rank[next] > rank[s[k + '_level']]) {
+      const alert = thresholdAlert(k, s[k], t, next);
+      events.push({ ...alert, body: alert.body + ' No SMS was sent.' });
+    }
     s[k + '_level'] = next;
   }
   const worst = Math.max(...KEYS.map(k => rank[s[k + '_level']]));
@@ -48,4 +57,4 @@ function stepRoom(s, thresholds, need, devices, now, startedAt) {
   return { events, fanKwh, elapsedMs };
 }
 
-module.exports = { KEYS, BASE, stepRoom };
+module.exports = { KEYS, BASE, level, rank, thresholdAlert, stepRoom };

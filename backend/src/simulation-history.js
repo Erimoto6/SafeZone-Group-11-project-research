@@ -1,7 +1,8 @@
-// Minute summaries of actual demo ticks, separate from future hardware data.
+// Minute summaries for simulated rooms and live hardware.
 const {pool}=require('./db');
 const {HttpError}=require('./http');
 const {isClassroom}=require('./classrooms');
+const {hardwareEnabled}=require('./hardware-readings');
 const MINUTE=60000,DAY=24*60*MINUTE;
 const RANGES={'6h':{hours:6,step:MINUTE},'24h':{hours:24,step:5*MINUTE},'7d':{hours:168,step:30*MINUTE}};
 let unavailableUntil=0,lastPrune=0;
@@ -29,12 +30,17 @@ async function record(conn,state,now){
 async function readRealtime(database, {id, metric, range, from, now, cutoff, step}) {
  const room=(await database.ref('rooms').child(String(id)).get()).val();
  if(!room || !isClassroom(room.floor_no,room.room_no))throw new HttpError(404,'Room not found.');
+ const hardware=hardwareEnabled() && (await database.ref('hardware_latest').child(String(id)).get()).exists();
+ const prefix=hardware?`hardware_${id}_`:`${id}_`;
  const snapshot=await database.ref('simulation_history').orderByKey()
-  .startAt(`${id}_${cutoff}`).endAt(`${id}_${now}`).get();
+  .startAt(`${prefix}${cutoff}`).endAt(`${prefix}${now}`).get();
  const buckets=new Map();
  let count=0,total=0,firstAt=Infinity,lastAt=-Infinity,min=Infinity,max=-Infinity;
  for(const row of Object.values(snapshot.val() || {})){
-  const first=Number(row.first_ms),last=Number(row.last_ms),samples=Number(row.samples);
+  const samples=Number(hardware?row[`${metric}_samples`]:row.samples);
+  if (!Number.isFinite(samples) || samples <= 0) continue;
+  const first=Number(hardware?row[`${metric}_first_ms`]:row.first_ms);
+  const last=Number(hardware?row[`${metric}_last_ms`]:row.last_ms);
   const sum=Number(row[`${metric}_sum`]);
   const bucket=Math.floor(Number(row.bucket_ms)/step);
   const point=buckets.get(bucket) || {first:Infinity,sum:0,samples:0};
@@ -52,7 +58,7 @@ async function readRealtime(database, {id, metric, range, from, now, cutoff, ste
  const points=[...buckets].sort(([a],[b])=>a-b).map(([,point])=>({
   at:Math.min(now,Math.max(from,point.first)),value:point.sum/point.samples
  }));
- return {source:'simulation',roomId:String(id),metric,range,from,to:now,resolutionMs:step,points,count,
+ return {source:hardware?'hardware':'simulation',roomId:String(id),metric,range,from,to:now,resolutionMs:step,points,count,
   firstAt:count?firstAt:null,lastAt:count?lastAt:null,
   stats:{min:count?min:null,max:count?max:null,avg:count?total/count:null}};
 }

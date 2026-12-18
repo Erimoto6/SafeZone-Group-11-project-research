@@ -417,9 +417,23 @@ select option{background:var(--surface);color:var(--ink)}
 .student-course>summary{font-size:13px;line-height:1.5;align-items:flex-start}
 .student-course .users-group{margin:0 10px 12px}
 .student-delete{min-width:44px;min-height:44px;color:var(--bad)}
-#v-reg1-form select{max-width:100%;white-space:normal;font-size:13px}
-#registration-profile{margin-bottom:14px;text-align:left}
-#registration-profile[hidden]{display:none}
+.splash.signup-details{padding:54px clamp(16px,5vw,24px) 18px}
+.signup-details .auth-in{margin:0}
+.signup-details .circle{width:54px;height:54px;margin-bottom:8px}
+.signup-details .circle svg{width:26px;height:26px}
+.signup-details h2{margin:0}
+.signup-details .tag-line{margin:4px 0 16px;max-width:290px}
+#v-reg1-form{width:100%;min-width:0;display:grid;gap:12px}
+#v-reg1-form .flabel,#registration-profile>.f{display:block;margin:0 0 5px;font-size:12px;font-weight:600;color:var(--muted)}
+#v-reg1-form .field{margin:0}
+#v-reg1-form .field input{height:44px;padding-right:12px}
+#v-reg1-form .hint{margin:5px 0 0;line-height:1.4;overflow-wrap:anywhere}
+#registration-profile{text-align:left;min-width:0}
+#registration-profile .course-picker{margin:0 0 10px}
+#registration-profile .course-picker summary{min-height:44px}
+#reg-section{min-height:44px}
+#v-reg1-form .err{margin:0}
+#v-reg1-form .err:empty{display:none}
 
 /* Date-first alert log: day, indented time, then indented event descriptions. */
 .alert-day{margin:14px 0 18px}

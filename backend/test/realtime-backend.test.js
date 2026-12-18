@@ -28,12 +28,16 @@ function ref(path = '', filters = {}) {
     child: key => ref(`${path}/${key}`),
     limitToFirst: n => ref(path, { ...filters, limit: n }),
     orderByChild: key => ref(path, { ...filters, column: key }),
+    orderByKey: () => ref(path, filters),
+    startAt: start => ref(path, { ...filters, start }),
+    endAt: end => ref(path, { ...filters, end }),
     equalTo: value => ref(path, { ...filters, equal: value }),
     async get() {
       const value = read();
-      if (!filters.limit && !filters.column) return snapshot(value);
+      if (!filters.limit && !filters.column && !filters.start && !filters.end) return snapshot(value);
       return snapshot(Object.fromEntries(Object.entries(value || {})
-        .filter(([, row]) => !filters.column || row[filters.column] === filters.equal)
+        .filter(([key, row]) => (!filters.column || row[filters.column] === filters.equal) &&
+          (!filters.start || key >= filters.start) && (!filters.end || key <= filters.end))
         .slice(0, filters.limit)));
     },
     async transaction(change) {
@@ -163,4 +167,67 @@ test('Firebase signup requires a delivered PUP code and consumes its grant once'
     mail.sendSignupCode = sendSignupCode;
     await new Promise(resolve => server.close(resolve));
   }
+});
+
+test('live temperature, humidity and CO₂ create threshold alerts once per rise', async () => {
+  const now = Date.now();
+  const { createRealtimeSimulation } = require('../src/realtime-simulation');
+  const newWorker = () => createRealtimeSimulation(app.locals.realtimeDatabase);
+  let worker = newWorker();
+  for (const key of Object.keys(state.simulation_history || {})) {
+    if (key.startsWith('hardware_1_')) delete state.simulation_history[key];
+  }
+  const previousAlertId = Math.max(0, ...Object.values(state.alerts || {}).map(row => row.id));
+  const alerts = () => Object.values(state.alerts || {})
+    .filter(row => row.id > previousAlertId && row.room_id === 1 && !row.title.startsWith('Demo:') && row.metric);
+
+  async function ingest(at, values, observed = at) {
+    state.hardware_latest[1] = { room_id: 1, observed_ms: observed, ...values };
+    await worker.advance(at, now);
+  }
+
+  // Stale and raw ADC readings do not trigger CO₂ ppm alerts.
+  await ingest(now, { temperature: 40, humidity: 90, co2_ppm: 1500 }, now - 120001);
+  await ingest(now + 1000, { temperature: 25, mq135_raw: 1000 });
+  assert.equal(alerts().length, 0);
+  await ingest(now + 2000, { temperature: 29, humidity: 64, co2_ppm: 999 });
+  assert.equal(alerts().length, 0);
+
+  const warning = { temperature: 30, humidity: 65, co2_ppm: 1000 };
+  await ingest(now + 3000, warning);
+  assert.deepEqual(alerts().map(row => [row.metric, row.type, row.reading_value]),
+    [['temp', 'warning', 30], ['hum', 'warning', 65], ['co2', 'warning', 1000]]);
+
+  worker = newWorker();
+  await worker.advance(now + 3500, now); // Replaying the stored reading does not add another sample.
+  await ingest(now + 4000, warning);
+  assert.equal(alerts().length, 3);
+
+  await ingest(now + 5000, { temperature: 36, humidity: 80, co2_ppm: 1200 });
+  assert.deepEqual(alerts().slice(3).map(row => row.type), ['exceeded', 'exceeded', 'exceeded']);
+  await ingest(now + 6000, warning);
+  assert.equal(alerts().length, 6, 'falling back to warning does not notify');
+  await ingest(now + 7000, { temperature: 29, humidity: 60, co2_ppm: 900 });
+  await ingest(now + 8000, warning);
+  assert.deepEqual(alerts().slice(6).map(row => row.type), ['warning', 'warning', 'warning']);
+
+  const listed = await app.locals.notifications.listAlerts({ userId: 1, roomId: 1, archived: false, limit: 20 });
+  assert(listed.some(row => row.title === 'CO₂ Near Limit' && row.reading_value === 1000));
+  assert(listed.some(row => row.title === 'High Temperature Level' && row.reading_value === 36));
+  assert(listed.some(row => row.title === 'High Humidity Level' && row.reading_value === 80));
+
+  const { read } = require('../src/simulation-history');
+  const history = metric => read({ roomId: 1, metric, range: '6h' }, now + 9000, app.locals.realtimeDatabase);
+  const co2 = await history('co2');
+  assert.equal(co2.source, 'hardware');
+  assert.equal(co2.count, 7);
+  assert.equal(co2.firstAt, now + 2000);
+  assert.equal(co2.lastAt, now + 8000);
+  assert.equal(co2.stats.min, 900);
+  assert.equal(co2.stats.max, 1200);
+  assert.equal((await history('temp')).count, 8);
+  assert.equal((await history('temp')).stats.min, 25);
+  assert.equal((await read({ roomId: Object.values(state.rooms).find(room => room.room_no === 102).id, metric: 'co2', range: '6h' }, now + 9000, app.locals.realtimeDatabase)).source,
+    'simulation');
+
 });

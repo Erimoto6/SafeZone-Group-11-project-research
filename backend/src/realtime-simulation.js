@@ -1,10 +1,11 @@
 const { realtimeDatabase } = require('./realtime-database');
-const { KEYS, BASE, stepRoom } = require('./simulation-step');
+const { KEYS, BASE, level, rank, thresholdAlert, stepRoom } = require('./simulation-step');
 const { isClassroom } = require('./classrooms');
 const { groupDevices, totals } = require('./room-devices');
 const { HttpError } = require('./http');
 const { allocateId, mutateRealtime } = require('./realtime-mutations');
 const { validateControl } = require('./simulation');
+const { hardwareEnabled, freshHardwareSample } = require('./hardware-readings');
 
 const MINUTE = 60000;
 const TICK = 2000;
@@ -20,7 +21,7 @@ const thresholdsOf = data => Object.fromEntries(Object.values(data.thresholds ||
   .map(row => [row.metric, { warn: Number(row.warn_value), limit: Number(row.limit_value) }]));
 const groupsOf = data => groupDevices(Object.values(data.room_devices || {})
   .filter(device => device.device_type !== 'light').sort((a,b) => a.id-b.id));
-const collections = ['rooms','settings','thresholds','simulation_state','electricity_usage','room_devices','hardware_latest'];
+const collections = ['rooms','settings','thresholds','simulation_state','electricity_usage','room_devices','hardware_latest','_hardware_alerts'];
 
 function due(state, thresholds, now) {
   const previous = Date.parse(state.last_step_at);
@@ -32,8 +33,26 @@ function due(state, thresholds, now) {
   return Math.floor(previous / MINUTE) !== Math.floor(now / MINUTE);
 }
 
+function hardwareTransitions(reading, previous, thresholds, now) {
+  const sample = freshHardwareSample(reading, now);
+  if (!sample) return [];
+  const { observed, readings } = sample;
+  return Object.entries(readings).flatMap(([metric, value]) => {
+    const threshold = thresholds[metric];
+    if (!Number.isFinite(threshold?.warn) ||
+        !Number.isFinite(threshold?.limit) || threshold.warn >= threshold.limit) return [];
+    const current = previous?.[metric];
+    const next = level(value, threshold);
+    const before = current?.level || 'normal';
+    if (next === before || observed <= (current?.observed_ms ?? 0)) return [];
+    return [{ metric, observed, next, event: rank[next] > rank[before]
+      ? thresholdAlert(metric, value, threshold, next) : null }];
+  });
+}
+
 function createRealtimeSimulation(database = realtimeDatabase()) {
   const snapshots = new Map();
+  const recordedHardware = new Map();
   async function load() {
     return Object.fromEntries(await Promise.all(collections.map(async name => [
       name, snapshots.has(name) ? snapshots.get(name) : (await database.ref(name).get()).val()
@@ -67,6 +86,7 @@ function createRealtimeSimulation(database = realtimeDatabase()) {
       if (Number(data._simulation_alerts[id]) >= at) return true;
       data.alerts = { ...data.alerts };
       for (const event of events) {
+        if (event.metric && hardwareEnabled() && data.hardware_latest?.[id]) continue;
         const alertId = allocateId(data, 'alerts');
         data.alerts[alertId] = {
           id: alertId, room_id: id, title: 'Demo: ' + event.title, body: event.body, type: event.type,
@@ -84,8 +104,67 @@ function createRealtimeSimulation(database = realtimeDatabase()) {
     }, undefined, false);
   }
 
+  async function recordHardware(room, reading, now) {
+    const sample = freshHardwareSample(reading, now);
+    const id = room.id;
+    if (!sample || sample.observed > now || sample.observed <= (recordedHardware.get(id) || 0)) return;
+    const { observed, readings } = sample;
+    const values = Object.entries(readings);
+    if (!values.length) return;
+    const bucket = Math.floor(observed / MINUTE) * MINUTE;
+    await database.ref('simulation_history').child(`hardware_${id}_${bucket}`).transaction(row => {
+      if (Number(row?.last_ms) >= observed) return;
+      const summary = { room_id: id, bucket_ms: bucket, first_ms: observed, ...row, last_ms: observed };
+      for (const [metric, value] of values) {
+        summary[`${metric}_samples`] = Number(row?.[`${metric}_samples`] || 0) + 1;
+        summary[`${metric}_sum`] = Number(row?.[`${metric}_sum`] || 0) + value;
+        summary[`${metric}_min`] = Math.min(Number(row?.[`${metric}_min`] ?? value), value);
+        summary[`${metric}_max`] = Math.max(Number(row?.[`${metric}_max`] ?? value), value);
+        summary[`${metric}_first_ms`] = Number(row?.[`${metric}_first_ms`] ?? observed);
+        summary[`${metric}_last_ms`] = observed;
+      }
+      return summary;
+    }, undefined, false);
+    recordedHardware.set(id, observed);
+  }
+
+  async function advanceHardwareAlerts(data, now) {
+    if (!hardwareEnabled()) return;
+    const thresholds = thresholdsOf(data);
+    if (!cells(data).some(({ id }) => hardwareTransitions(data.hardware_latest?.[id],
+        data._hardware_alerts?.[id], thresholds, now).length)) return;
+
+    // Commit the threshold transition and its alert together, including on restart or concurrent workers.
+    await mutateRealtime(database, current => {
+      const currentThresholds = thresholdsOf(current);
+      for (const { id } of cells(current)) {
+        const transitions = hardwareTransitions(current.hardware_latest?.[id],
+          current._hardware_alerts?.[id], currentThresholds, now);
+        if (!transitions.length) continue;
+        current._hardware_alerts ||= {};
+        const status = current._hardware_alerts[id] ||= {};
+        for (const { metric, next, observed, event } of transitions) {
+          status[metric] = { level: next, observed_ms: observed };
+          if (!event) continue;
+          current.alerts ||= {};
+          const alertId = allocateId(current, 'alerts');
+          current.alerts[alertId] = {
+            id: alertId, room_id: id, title: event.title, body: event.body,
+            type: event.type, metric, reading_value: event.value, sms_sent: 0,
+            created_at: new Date(observed).toISOString()
+          };
+        }
+      }
+      return true;
+    });
+  }
+
   async function advance(now, startedAt) {
     const data = await load();
+    await advanceHardwareAlerts(data, now);
+    if (hardwareEnabled()) {
+      await Promise.all(cells(data).map(room => recordHardware(room, data.hardware_latest?.[room.id], now)));
+    }
     const thresholds = thresholdsOf(data);
     if (KEYS.some(key => !thresholds[key] || thresholds[key].warn >= thresholds[key].limit)) {
       throw new Error('Configure valid thresholds for all three metrics.');
@@ -159,7 +238,7 @@ function createRealtimeSimulation(database = realtimeDatabase()) {
             if (Object.keys(updates).length) await database.ref('simulation_history').update(updates);
             pruned = now;
           }
-        } catch (error) { console.error('Firebase simulation:', error.message); }
+        } catch (error) { console.error('Firebase room monitoring:', error.message); }
         finally { busy = false; }
       }, TICK);
       timer.unref();
@@ -172,8 +251,7 @@ function createRealtimeSimulation(database = realtimeDatabase()) {
     async read() {
       const data = await load();
       const groups = groupsOf(data);
-      const hardwareEnabled = process.env.HARDWARE_DIRECT_FIREBASE === 'true' ||
-        process.env.HARDWARE_FORWARD_KEY?.length >= 32;
+      const showHardware = hardwareEnabled();
       return { source: 'simulation', thresholds: thresholdsOf(data),
         fanTrigger: data.settings?.fan_trigger?.setting_value || 'exceeded',
         rooms: cells(data).map(room => {
@@ -184,7 +262,7 @@ function createRealtimeSimulation(database = realtimeDatabase()) {
           return { id, name: 'Room ' + room.room_no, floor: room.floor_no, lights: room.lights,
             wattsPerLight: Number(room.watts_per_light), fanWatts: Number(room.fan_watts),
             devices, lightsOn: groups.has(id) ? totals(devices).lightsOn : Math.round(room.lights * 0.75),
-            hardware: hardwareEnabled ? data.hardware_latest?.[id] || null : null,
+            hardware: showHardware ? data.hardware_latest?.[id] || null : null,
             reading: Object.fromEntries(KEYS.map(key => [key,Number(state[key])])),
             levels: Object.fromEntries(KEYS.map(key => [key,state[fields(key)]])),
             electricity: { lightsKwh:Number(energy.lights_kwh || 0), fanKwh:Number(energy.fan_kwh || 0),
