@@ -5,6 +5,7 @@ const hash = value => crypto.createHash('sha256').update(value).digest();
 function createHandler({env=process.env,createTransport=nodemailer.createTransport,log=console.error}={}) {
   return async(req,res)=>{
     res.setHeader('Cache-Control','no-store');
+    res.setHeader('X-SafeZone-Signup-Verification','1');
     if(req.method!=='POST'){res.setHeader('Allow','POST');return res.status(405).json({error:'Use POST.'});}
     const secret=env.EMAIL_RELAY_SECRET || '',authorization=req.headers.authorization;
     if(secret.length<32)return res.status(503).json({error:'Relay configuration is incomplete.',code:'RELAY_NOT_CONFIGURED'});
@@ -16,13 +17,13 @@ function createHandler({env=process.env,createTransport=nodemailer.createTranspo
     const gmail=/^[a-z0-9][a-z0-9._+\-]*@gmail\.com$/;
     const pup=/^[a-z0-9][a-z0-9._\-]*@(iskolarngbayan\.pup\.edu\.ph|pup\.edu\.ph)$/;
     const recipient=(gmail.test(to)||pup.test(to))&&to.length<=254;
-    if(!check&&(!recipient||(test?!pup.test(to):(body.action!=='send'||typeof body.code!=='string'||!/^\d{6}$/.test(body.code)||!['reset','recovery'].includes(body.purpose)||body.minutes!==10))))return res.status(400).json({error:'Invalid SafeZone verification request.'});
+    if(!check&&(!recipient||(test?!pup.test(to):(body.action!=='send'||typeof body.code!=='string'||!/^\d{6}$/.test(body.code)||!['reset','recovery','signup'].includes(body.purpose)||(body.purpose==='signup'&&!pup.test(to))||body.minutes!==10))))return res.status(400).json({error:'Invalid SafeZone verification request.'});
     const user=(env.GMAIL_USER||'').trim().toLowerCase(),pass=(env.GMAIL_APP_PASSWORD||'').replace(/\s/g,'');
     if(!gmail.test(user)||!pass)return res.status(503).json({error:'Sender configuration is incomplete.',code:'SENDER_NOT_CONFIGURED'});
     const transport=createTransport({host:'smtp.gmail.com',port:465,secure:true,auth:{user,pass},connectionTimeout:5000,greetingTimeout:5000,socketTimeout:8000});
     try{
       if(check){await transport.verify();return res.status(200).json({ok:true});}
-      const subject=test?'SafeZone PUP webmail delivery test':body.purpose==='recovery'?'Verify your SafeZone recovery email':'Your SafeZone password reset code';
+      const subject=test?'SafeZone PUP webmail delivery test':body.purpose==='signup'?'Verify your SafeZone account':body.purpose==='recovery'?'Verify your SafeZone recovery email':'Your SafeZone password reset code';
       const text=test
         ? 'This test message was requested from the Account Settings of your SafeZone account. Receiving it confirms that SafeZone can deliver email to this PUP webmail inbox. This is not a verification or password-reset code. Your current recovery settings have not been changed.'
         : `${subject}\n\nYour verification code is ${body.code}.\nIt expires in 10 minutes. If you did not request it, ignore this email.`;

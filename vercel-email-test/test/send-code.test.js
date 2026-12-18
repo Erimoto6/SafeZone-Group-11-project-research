@@ -41,3 +41,14 @@ test('generated reset MIME includes readable plain text and HTML with the same c
  assert.match(raw,/Subject: Your SafeZone password reset code/);
  assert(!/display:\s*none|visibility:\s*hidden/i.test(raw));
 });
+
+test('signup verification uses its own template and accepts only PUP recipients', async () => {
+  const f = setup();
+  const request = { action:'send', code:'123456', minutes:10, purpose:'signup' };
+  assert.equal((await f.call({ ...request, to:'user@gmail.com' })).statusCode, 400);
+  for (const to of ['student@iskolarngbayan.pup.edu.ph', 'faculty@pup.edu.ph']) {
+    assert.equal((await f.call({ ...request, to })).statusCode, 200);
+    assert.equal(f.messages.at(-1).subject, 'Verify your SafeZone account');
+    assert.match(f.messages.at(-1).text, /123456/);
+  }
+});
