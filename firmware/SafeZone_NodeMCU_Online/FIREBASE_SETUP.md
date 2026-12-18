@@ -19,7 +19,7 @@ The NodeMCU writes readings to Firebase Realtime Database. The SafeZone backend 
 
 1. Open `SafeZone_NodeMCU_Online.ino` with `SafeZoneTrust.h` and `SafeZoneFirebase.h` in the same sketch folder. Copy `SafeZoneDeviceSecrets.h.example` to `SafeZoneDeviceSecrets.h` if the private header is absent.
 2. In the private header, fill in the dedicated Firebase email and password between the quotes and save. This file belongs on the computer used to upload the sketch. The sketch already includes the project's public Firebase Web API key and database URL.
-3. Select **NodeMCU 1.0 (ESP-12E Module)** and click **Verify**. Connect the NodeMCU via USB, select its COM port and click **Upload**. If Wi-Fi needs setting up, use the SafeZone setup portal to connect the board to a 2.4 GHz network with internet access. Direct mode uses the credentials from the private header.
+3. Select **NodeMCU 1.0 (ESP-12E Module)**. Under **Tools → MMU**, select **16KB cache + 48KB IRAM and 2nd Heap (shared)** so BearSSL can allocate its TLS buffers on the second heap. Click **Verify**. Connect the NodeMCU via USB, select its COM port and click **Upload**. If Wi-Fi needs setting up, use the SafeZone setup portal to connect the board to a 2.4 GHz network with internet access. Direct mode uses the credentials from the private header.
 4. In the SafeZone service on Render, add the environment variable `HARDWARE_DIRECT_FIREBASE=true` and deploy the Realtime Database branch if needed. If the existing hardware forwarding key is already configured, the dashboard can also display readings through that existing setting.
 5. In **Realtime Database → Data → core → hardware_latest → [Room 101 internal key]**, check that `observed_ms` advances. After you see it advance, stop the old Windows forwarder and check it advances again. Check the Room 101 timestamp on the Render dashboard too.
 
@@ -28,7 +28,7 @@ Threshold changes are picked up on the next successful settings poll, normally w
 
 ## Check the board's Firebase status
 
-In direct mode, the LCD's top line reports the Firebase connection. `FB: Reading sent` means Firebase accepted a reading. `FB: Check login` means Firebase rejected the device email or password. A message beginning with `FB: Login`, `FB: Room` or `FB: Send` followed by an HTTP, TLS or network code identifies the stage to check. The LCD shows status codes without printing credentials or tokens.
+In direct mode, the LCD's top line reports the Firebase connection. `FB: Reading sent` means Firebase accepted a reading. `FB: Check login` means Firebase rejected the device email or password. A message beginning with `FB: Login`, `FB: Room` or `FB: Send` followed by an HTTP, TLS or network code identifies the stage to check. The LCD shows status codes without printing credentials or tokens. `FB: Login TLS -1000` means BearSSL ran out of memory allocating its TLS structures or buffers. Check the MMU setting in step 3, then upload again.
 
 
 The bottom LCD line can show `LED? 0xNN` when the configured LED controller address does not respond and the sketch finds one other possible expander address. Confirm that address belongs to the external LED module before setting `PCF8574_ADDR` to it. If the display shows `LED missing`, check the external expander's power, ground and I²C wiring with the board powered off. `LED addrs?` means more than one possible address responded. The LCD backpack has its own address, `0x27`.
