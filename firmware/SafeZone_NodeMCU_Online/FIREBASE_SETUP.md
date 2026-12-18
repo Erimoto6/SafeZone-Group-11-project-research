@@ -29,3 +29,6 @@ Threshold changes are picked up on the next successful settings poll, normally w
 ## Check the board's Firebase status
 
 In direct mode, the LCD's top line reports the Firebase connection. `FB: Reading sent` means Firebase accepted a reading. `FB: Check login` means Firebase rejected the device email or password. A message beginning with `FB: Login`, `FB: Room` or `FB: Send` followed by an HTTP, TLS or network code identifies the stage to check. The LCD shows status codes without printing credentials or tokens.
+
+
+The bottom LCD line can show `LED? 0xNN` when the configured LED controller address does not respond and the sketch finds one other possible expander address. Confirm that address belongs to the external LED module before setting `PCF8574_ADDR` to it. If the display shows `LED missing`, check the external expander's power, ground and I²C wiring with the board powered off. `LED addrs?` means more than one possible address responded. The LCD backpack has its own address, `0x27`.

@@ -51,6 +51,7 @@
 #include <SoftwareSerial.h>
 #include <time.h>
 #define PCF8574_ADDR 0x20
+constexpr uint8_t LCD_I2C_ADDR = 0x27;
 const unsigned long CO2_WARMUP_MS = 60000UL;
 unsigned long sensorStartMs;
 bool co2Ready = false, ledOk = false, criticalLatched = false;
@@ -108,7 +109,7 @@ const unsigned long WIFI_RETRY_INTERVAL_MS = 15000;
 
 // ------------------------- OBJECTS -----------------------------------
 DHT dht(DHT_PIN, DHT_TYPE);
-LiquidCrystal_I2C lcd(0x27, 20, 4);
+LiquidCrystal_I2C lcd(LCD_I2C_ADDR, 20, 4);
 SoftwareSerial mhzSerial(MHZ19_RX_PIN, MHZ19_TX_PIN); // RX, TX
 WiFiManager wifiManager;
 
@@ -425,6 +426,24 @@ uint8_t ledBits = 0xFF;
 bool humidifierDemand = false;
 bool humidifierOutputOk = false;
 
+char ledStatus[13] = "LED missing";
+
+void findLedAddress() {
+  uint8_t found = 0;
+  for (uint8_t address = 0x20; address <= 0x3F; ++address) {
+    if ((address >= 0x28 && address <= 0x37) || address == LCD_I2C_ADDR ||
+        address == PCF8574_ADDR) continue;
+    Wire.beginTransmission(address);
+    if (Wire.endTransmission() != 0) continue;
+    if (found) {
+      strlcpy(ledStatus, "LED addrs?", sizeof(ledStatus));
+      return;
+    }
+    found = address;
+  }
+  if (found) snprintf(ledStatus, sizeof(ledStatus), "LED? 0x%02X", found);
+}
+
 void writeExpanderOutputs() {
   uint8_t bits = ledBits;
   if (HUMIDIFIER_PCF_PIN >= 0 && humidifierDemand) bits &= ~HUMIDIFIER_MASK;
@@ -628,7 +647,7 @@ void updateLCD() {
   String h = isnan(humidityPct) ? "--" : String(humidityPct, 0);
   lcdLine(2, "Temp:" + t + "C Hum:" + h + "%");
   if (useMq135()) lcdLine(3, "MQ135:" + String(mq135Raw) + " LED:OFF");
-  else lcdLine(3, "CO2:" + (co2Ppm < 0 ? String("--") : String(co2Ppm)) + " " + (ledOk ? String(co2Status()) : String("LED ERR")));
+  else lcdLine(3, "CO2:" + (co2Ppm < 0 ? String("--") : String(co2Ppm)) + " " + (ledOk ? String(co2Status()) : String(ledStatus)));
 }
 
 // ------------------------- SETUP / LOOP ------------------------------
@@ -647,10 +666,9 @@ void setup() {
   mhzSerial.begin(9600);
   sensorStartMs = millis();
   Wire.begin(LCD_SDA, LCD_SCL);
-  Wire.beginTransmission(PCF8574_ADDR);
-  Wire.write(0xFF);
-  Wire.endTransmission();
   lcd.init();
+  writeExpanderOutputs();
+  if (!ledOk) findLedAddress();
   lcd.backlight();
   dht.begin();
 
