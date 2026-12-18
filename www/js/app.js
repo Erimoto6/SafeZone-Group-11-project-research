@@ -105,7 +105,7 @@ const S = {
   draftTrigger: 'exceeded',
   limits: JSON.parse(JSON.stringify(DEFAULT_LIMITS)),
   alerts: [],
-  simScope: 'current', simSelected: [], syncError: '', editingRoomId: null, configRoomId: null,
+  syncError: '', editingRoomId: null, configRoomId: null,
   pendingDel: '',             // two-tap delete: remembers which Remove? button was tapped once
   addFloor: 2,                // floor chosen in the Add Room form
   reset: null,                // forgot-password progress: { side, email, code, exp, tries, ... }
@@ -163,7 +163,7 @@ function signOut() {
   captureEnabled=false; formDrafts.clear(); settingsDraft=null; settingsDirty=false;
   token = ''; sessionStorage.removeItem('safezone.token');
   S.role = null; S.me = null; S.session = null; S.accounts = []; S.users = []; S.alerts = []; S.unread = 0;
-  alertWatermarks.clear(); S.syncError = ''; S.simSelected = []; S.simScope = 'current'; S.configRoomId = null;
+  alertWatermarks.clear(); S.syncError = ''; S.configRoomId = null;
   S.alertView='active';S.archiveAvailable=false;S.studentCourse=null;S.studentSection=null;
   S.temperatureAnalytics={range:'7d',data:null,loading:false,error:'',fetchedAt:0};
   S.savedHistory={key:'',data:null,loading:false,error:'',fetchedAt:0};
@@ -582,15 +582,15 @@ function humidifierCard(room) {
   const stale = hasStatus && isHardwareStale(hardware);
   const available = humidifierControlAvailable(hardware);
   const request = available ? pendingHumidifierRequest(room) : null;
-  const status = stale ? 'Stale' : !hasStatus ? 'Status unavailable'
-    : request ? (request.on ? 'Turning on…' : 'Turning off…') : on ? 'ON' : 'OFF';
+  const status = stale ? 'Stale' : request ? (request.on ? 'Turning on…' : 'Turning off…') : on ? 'ON' : 'OFF';
   const style = stale ? 'stale' : !request && on ? 'normal' : 'idle';
+  const badge = hasStatus ? `<span class="chip ${style}" role="status">${status}</span>` : '';
   const control = S.role === 'admin' && room.name === 'Room 101'
     ? `<button type="button" class="switch" role="switch" aria-label="Mist humidifier" aria-checked="${on}"
         data-act="toggleHumidifier" ${!available || request?.sending ? 'disabled' : ''}><span></span></button>`
     : '';
   return `<article class="card humidifier-card"><div class="s-head"><span class="ico ico-hum">${I.drop}</span>Mist humidifier</div>
-    <div class="humidifier-controls"><span class="chip ${style}" role="status">${status}</span>${control}</div></article>`;
+    <div class="humidifier-controls">${badge}${control}</div></article>`;
 }
 
 function cards(control = false) { return `<div class="grid2">${sensorCard('temp')}${sensorCard('hum')}${sensorCard('co2')}${ventCard(control)}</div>`; }
@@ -681,7 +681,7 @@ function analyticsView() {
   if(state.error)return `${intro}<p class="note" role="alert">Temperature alert history could not load. ${esc(state.error)}</p><button class="btn soft" data-act="analyticsRetry">Try again</button>`;
   if(!state.data)return `${intro}<p class="empty" role="status">${state.loading?'Loading temperature alert history…':'Temperature alert history has not loaded yet.'}</p>`;
   return `${intro}<div class="analytics-summary"><div><b>${state.data.totalAlerts}</b><span>Temperature limit alerts</span></div><div><b>${ranked.length}</b><span>Rooms with limit alerts</span></div></div>
-    <p class="note">Includes archived and demo alerts. Cautions and other sensor alerts are excluded.</p>
+    <p class="note">Includes archived alerts and alerts from simulated readings. Counts only temperature limit alerts.</p>
     ${state.loading?'<p class="note" role="status">Updating alert history…</p>':''}
     <div class="temperature-ranking">${ranked.map((r,index)=>`<button class="card temperature-rank alert-frequency-rank" data-act="monitorRoom" data-v="${r.roomId}">
       <span class="rank-number">${index+1}</span><span class="rank-room"><b>${esc(r.room)}</b><small>${floorName(r.floor)} · ${r.alertDays} day${r.alertDays===1?'':'s'} with alerts</small><small>Latest: ${r.lastAlertAt?esc(new Date(r.lastAlertAt).toLocaleString('en-US',{month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'})):'—'}</small></span>
@@ -785,7 +785,7 @@ function monitorView() {
   return `${head}<p class="note history-window">Selected period: ${esc(historyDate(h.from))} – ${esc(historyDate(h.to))}</p>
     <section class="card"><div class="chart-head"><h3>${m.label} (${m.unit})</h3></div>${vals.length?'<p class="note history-coverage">Graph zoomed to the available recorded readings.</p>':''}${vals.length?chartSVG(vals,[],k,'neutral','hist',{times,from:plotFrom,to:plotTo,range:plotRange}):'<p class="empty">No saved readings in this period.</p>'}${legend(k)}</section>
     <div class="stats"><div class="stat"><span>Lowest</span><b>${h.count?fmt(k,h.stats.min):'—'}</b></div><div class="stat"><span>Average</span><b>${h.count?fmt(k,h.stats.avg):'—'}</b></div><div class="stat"><span>Highest</span><b>${h.count?fmt(k,h.stats.max):'—'}</b></div></div>
-    <p class="note">Saved demo readings, summarized by minute. ${h.count?`${h.count.toLocaleString()} sample${h.count===1?'':'s'} available from ${esc(historyDate(h.firstAt))} to ${esc(historyDate(h.lastAt))}.`:'History starts collecting after saved history is enabled on the server.'} Older unsaved readings cannot be recovered.</p>${monitoringLinks()}`;
+    <p class="note">Saved simulated readings, summarized by minute. ${h.count?`${h.count.toLocaleString()} sample${h.count===1?'':'s'} available from ${esc(historyDate(h.firstAt))} to ${esc(historyDate(h.lastAt))}.`:'History starts collecting after saved history is enabled on the server.'} Older unsaved readings cannot be recovered.</p>${monitoringLinks()}`;
 }
 
 const DEVICE_NAMES = {exhaust_fan:'Exhaust fan',humidifier:'Mist humidifier',esp8266:'Microcontroller',temp_sensor:'Temperature sensor',hum_sensor:'Humidity sensor',co2_sensor:'CO₂ sensor',wifi:'Wi-Fi module',sms_module:'SMS module',power_meter:'Electricity meter'};
@@ -849,25 +849,7 @@ function settingsView() {
           <button data-act="trigger" data-v="exceeded" aria-pressed="${trig === 'exceeded'}">Red (Danger)</button></div></div>
     </div>
     <div class="settings-save"><button class="btn" data-act="save">Save changes</button></div>
-    <p class="section-label">Shared demo tools</p>
-    <p class="note">Everyone connected to this server can see the selected rooms change. Hardware and SMS are not connected.</p>
-    <label class="f">Rooms to affect<select id="sim-scope" aria-label="Rooms to affect">
-      ${S.rooms.map(r => `<option value="${r.id === S.roomId ? 'current' : 'room:'+r.id}" ${(S.simScope === 'current' && r.id === S.roomId) || S.simScope === 'room:'+r.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}
-      <option value="selected" ${S.simScope === 'selected' ? 'selected' : ''}>Select multiple rooms</option>
-      <option value="all" ${S.simScope === 'all' ? 'selected' : ''}>All rooms</option>
-    </select></label>
-    <details id="sim-room-options" ${S.simScope !== 'selected' ? 'hidden' : ''} class="room-multiselect">
-      <summary>Select rooms <span id="sim-room-count">(${S.simSelected.length} selected)</span></summary>
-      <div class="room-checkboxes">
-        ${S.rooms.map(r => `<label><input type="checkbox" class="sim-room" value="${esc(r.id)}" ${S.simSelected.includes(String(r.id)) ? 'checked' : ''}> <span>${esc(r.name)}</span></label>`).join('')}
-      </div>
-    </details>
-    <div class="stack">
-      <button class="btn soft small" data-act="sim" data-v="co2">Simulate high CO₂</button>
-      <button class="btn soft small" data-act="sim" data-v="temp">Simulate high temperature</button>
-      <button class="btn soft small" data-act="sim" data-v="hum">Simulate high humidity</button>
-      <button class="btn soft small" data-act="sim" data-v="reset">Reset readings</button>
-    </div></div>`;
+    </div>`;
 }
 
 // About: system overview and features. One version for students/faculty and one for admins.
@@ -1390,16 +1372,7 @@ const ACTS = {
     if ($('#sheet-root .sheet')) ACTS.menu(); else render();
   },
   trigger(v) { settingsDirty=true; S.draftTrigger = v; document.querySelectorAll('[data-act="trigger"]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === v))); },
-  draftAuto(v, el) { settingsDirty=true; S.draftAuto = !S.draftAuto; el.setAttribute('aria-checked', S.draftAuto); },
-  async sim(v) {
-    const selected = S.simScope === 'all' ? { allRooms: true } : {
-      roomIds: S.simScope === 'selected' ? S.simSelected.map(Number) : [Number(S.simScope.startsWith('room:') ? S.simScope.slice(5) : S.roomId)]
-    };
-    const result = await api('/simulation', 'POST', { metric: v, ...selected });
-    await refreshData(); render();
-    toast(v === 'reset' ? `Shared readings reset for ${result.affectedRoomIds.length} room(s).` :
-      `Shared simulation started for ${result.affectedRoomIds.length} room(s). Readings will rise gradually.`);
-  }
+  draftAuto(v, el) { settingsDirty=true; S.draftAuto = !S.draftAuto; el.setAttribute('aria-checked', S.draftAuto); }
 };
 
 Object.assign(ACTS, {
@@ -1524,7 +1497,7 @@ Object.assign(ACTS, {
   },
   async toggleVent() {
     await api('/simulation', 'POST', { metric: 'fan', roomIds: [Number(S.roomId)], fanOn: !S.vent.on });
-    await refreshData(); render(); toast('Shared demo fan updated; hardware is not connected');
+    await refreshData(); render(); toast('Simulated fan updated');
   },
   async auto() {
     await api('/rooms/' + cur().id, 'PATCH', { ventMode: 'auto' });
@@ -1657,15 +1630,6 @@ document.addEventListener('change', e => {
     S.configRoomId = e.target.value;
     $('#config-room-edit').dataset.v = S.configRoomId;
     $('#config-room-delete').dataset.v = S.configRoomId;
-  }
-  if (e.target.id === 'sim-scope') {
-    S.simScope = e.target.value;
-    $('#sim-room-options').hidden = S.simScope !== 'selected';
-    $('#sim-room-options').open = S.simScope === 'selected';
-  }
-  if (e.target.matches('.sim-room')) {
-    S.simSelected = Array.from(document.querySelectorAll('.sim-room:checked'), el => el.value);
-    $('#sim-room-count').textContent = '('+S.simSelected.length+' selected)';
   }
 });
 

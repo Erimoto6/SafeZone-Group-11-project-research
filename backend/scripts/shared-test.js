@@ -71,10 +71,7 @@ async function login(page, role, identifier) {
     await studentPage.locator('[data-act="go"][data-v="alerts"]').click();
     await studentPage.locator('[data-s="alerts"]').waitFor();
     await adminPage.locator('[data-act="go"][data-v="settings"]').click();
-    await adminPage.locator('#sim-scope').selectOption('selected');
-    for (const id of madeRooms.slice(0, 2)) await adminPage.locator(`.sim-room[value="${id}"]`).check();
-    await adminPage.locator('[data-act="sim"][data-v="temp"]').click();
-    await adminPage.waitForFunction(() => document.querySelector('#toast').textContent.startsWith('Shared simulation started'));
+    await control({ metric: 'temp', roomIds: madeRooms.slice(0, 2) });
     let states = await snapshot();
     for (const id of madeRooms.slice(0, 2)) { const s = states.find(r => r.id === id); assert.equal(s.scenario, 'temp'); assert.equal(s.reading.temp, 27.4); }
     assert.equal(states.find(r => r.id === madeRooms[2]).scenario, null);
@@ -88,8 +85,11 @@ async function login(page, role, identifier) {
     // The student never triggers the simulation and must receive both room alerts by polling.
     const received = studentPage.waitForResponse(r => r.url().endsWith('/api/alerts') && r.status() === 200);
     await studentPage.clock.fastForward(2000); await received;
-    await studentPage.getByText('Demo: High Temperature Level', { exact: true }).first().waitFor();
-    assert.equal(await studentPage.getByText('Demo: High Temperature Level', { exact: true }).count(), 2);
+    const polledAlerts = (await (await received).json()).alerts;
+    for (const roomId of madeRooms.slice(0, 2)) {
+      assert(polledAlerts.some(alert => Number(alert.roomId) === roomId &&
+        alert.metric === 'temp' && alert.type === 'exceeded'));
+    }
     states = await snapshot();
     assert.deepEqual(states, await snapshot(admin));
     assert.equal(states.find(r => r.id === madeRooms[2]).reading.temp, 27.4);
@@ -102,8 +102,10 @@ async function login(page, role, identifier) {
     assert.equal(dangerCount.n, 1, 'same tick must not duplicate alerts');
     await studentPage.reload();
     await studentPage.getByRole('button', { name: /Select room.*Room 101/ }).waitFor();
+    await studentPage.getByRole('button', { name: /Select room/ }).click();
+    await studentPage.locator(`[data-act="room"][data-v="${madeRooms[0]}"]`).click();
     await studentPage.locator('[data-act="go"][data-v="alerts"]').click();
-    await studentPage.getByText('Demo: High Temperature Level', { exact: true }).first().waitFor();
+    await studentPage.getByText(/Threshold alert: The recorded temperature/).first().waitFor();
     console.log('PASS: admin selects two rooms; separate student sees gradual readings and alerts without refreshing; unaffected third room and persistence after reload');
     for (const metric of ['co2', 'hum']) {
       await control({ metric: 'reset', roomIds: [madeRooms[2]] });
