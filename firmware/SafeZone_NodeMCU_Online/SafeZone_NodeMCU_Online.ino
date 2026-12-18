@@ -410,6 +410,45 @@ void applyFanOutputs() {
 }
 
 // ------------------------- REST API UPLOAD ---------------------------
+// Set to the actual spare PCF8574 pin (3 to 7) only for a verified active-LOW
+// humidifier relay. -1 keeps the mist output disabled. P0-P2 are the LEDs.
+constexpr int HUMIDIFIER_PCF_PIN = -1;
+static_assert(HUMIDIFIER_PCF_PIN == -1 || (HUMIDIFIER_PCF_PIN >= 3 && HUMIDIFIER_PCF_PIN <= 7),
+              "Use a spare expander pin P3-P7 or leave humidifier disabled.");
+constexpr uint8_t HUMIDIFIER_MASK = 1 << (HUMIDIFIER_PCF_PIN < 0 ? 0 : HUMIDIFIER_PCF_PIN);
+const unsigned long HUMIDIFIER_POLL_MS = 5000UL;
+const unsigned long HUMIDIFIER_FAIL_OFF_MS = 20000UL;
+
+char humidifierSession[17] = "";
+unsigned long lastHumidifierContact = 0;
+uint8_t ledBits = 0xFF;
+bool humidifierDemand = false;
+bool humidifierOutputOk = false;
+
+void writeExpanderOutputs() {
+  uint8_t bits = ledBits;
+  if (HUMIDIFIER_PCF_PIN >= 0 && humidifierDemand) bits &= ~HUMIDIFIER_MASK;
+  Wire.beginTransmission(PCF8574_ADDR);
+  Wire.write(bits);
+  ledOk = Wire.endTransmission() == 0;
+  humidifierOutputOk = HUMIDIFIER_PCF_PIN >= 0 && ledOk;
+}
+
+void resetHumidifierSession() {
+  lastHumidifierContact = 0;
+  humidifierSession[0] = '\0';
+  humidifierDemand = false;
+  writeExpanderOutputs();
+}
+
+void serviceHumidifier(unsigned long now) {
+  if (HUMIDIFIER_PCF_PIN < 0 || !humidifierSession[0]) return;
+  if (WiFi.status() != WL_CONNECTED ||
+      (lastHumidifierContact && now - lastHumidifierContact >= HUMIDIFIER_FAIL_OFF_MS)) {
+    resetHumidifierSession();
+  }
+}
+
 const char ONLINE_BASE[] = "https://safezone-group-11-project-research.onrender.com";
 struct Limits { float warn; float limit; };
 Limits onlineLimits[3];
@@ -430,17 +469,36 @@ void configureTls(BearSSL::WiFiClientSecure &client) {
 void refreshOnlineLimits(unsigned long now) {
   if (WiFi.status() != WL_CONNECTED || apiBaseUrl() != ONLINE_BASE ||
       strlen(cfg.deviceApiKey) < 32 || time(nullptr) < 1700000000) return;
-  if (lastSettingsAttempt && now - lastSettingsAttempt < 30000UL) return;
+  const unsigned long interval = HUMIDIFIER_PCF_PIN >= 0 ? HUMIDIFIER_POLL_MS : 30000UL;
+  if (lastSettingsAttempt && now - lastSettingsAttempt < interval) return;
   lastSettingsAttempt = now;
   BearSSL::WiFiClientSecure client;
   configureTls(client);
   HTTPClient http;
-  if (!http.begin(client, String(ONLINE_BASE) + "/api/iot/config")) return;
+  String url = String(ONLINE_BASE) + "/api/iot/config";
+  if (HUMIDIFIER_PCF_PIN >= 0) {
+    if (!humidifierSession[0]) {
+      snprintf(humidifierSession, sizeof(humidifierSession), "%08lx%08lx",
+               (unsigned long)ESP.random(), (unsigned long)ESP.random());
+    }
+    url += "?humidifier_session=";
+    url += humidifierSession;
+  }
+  if (!http.begin(client, url)) return;
   http.setTimeout(4000);
   http.addHeader("X-Device-Key", cfg.deviceApiKey);
   if (http.GET() == HTTP_CODE_OK) {
     JsonDocument json;
     if (!deserializeJson(json, http.getString())) {
+      if (HUMIDIFIER_PCF_PIN >= 0 && json["humidifier_on"].is<bool>()) {
+        // A response arriving after a local disconnect timeout cannot revive an old command.
+        serviceHumidifier(millis());
+        if (humidifierSession[0]) {
+          lastHumidifierContact = millis();
+          humidifierDemand = json["humidifier_on"].as<bool>();
+          writeExpanderOutputs();
+        }
+      }
       const char *metrics[] = { "temp", "hum", "co2" };
       Limits updated[3];
       bool valid = true;
@@ -490,6 +548,10 @@ void uploadReading() {
     char timestamp[24];
     snprintf(timestamp, sizeof(timestamp), "%llu", (unsigned long long)seconds * 1000ULL);
     body += "\"observed_ms\":" + String(timestamp) + ",";
+    if (humidifierOutputOk && humidifierSession[0] && lastHumidifierContact) {
+      body += "\"humidifier_session\":\"" + String(humidifierSession) + "\",";
+      body += "\"humidifier_on\":" + String(humidifierDemand ? "true" : "false") + ",";
+    }
   }
   body += "\"device_id\":\"" + String(cfg.deviceId) + "\",";
   body += "\"temperature\":" + (isnan(temperatureC) ? String("null") : String(temperatureC, 2)) + ",";
@@ -540,9 +602,8 @@ void updateCO2LED() {
     }
     bits = worst < 0 ? 0xFF : byte(0xFF & ~(1 << worst));
   }
-  Wire.beginTransmission(PCF8574_ADDR);
-  Wire.write(bits);
-  ledOk = Wire.endTransmission() == 0;
+  ledBits = bits;
+  writeExpanderOutputs();
 }
 
 void updateLCD() {
@@ -598,6 +659,7 @@ void setup() {
 
 void loop() {
   unsigned long now = millis();
+  serviceHumidifier(now);
 
   if (WiFi.status() != WL_CONNECTED && now - lastWifiRetryMs >= WIFI_RETRY_INTERVAL_MS) {
     lastWifiRetryMs = now;
@@ -610,6 +672,7 @@ void loop() {
     if (configButtonDownMs == 0) configButtonDownMs = now;
     if (!configPortalTriggered && now - configButtonDownMs >= 3000) {
       configPortalTriggered = true;
+      resetHumidifierSession();
       startWifiProvisioning(true);
       hasOnlineLimits = false;
       lastSettingsAttempt = 0;
@@ -656,8 +719,9 @@ void loop() {
   if (now - lastUploadMs >= UPLOAD_INTERVAL_MS) {
     lastUploadMs = now;
     uploadReading();
-    refreshOnlineLimits(millis());
   }
+
+  refreshOnlineLimits(millis());
 
   if (now - lastLcdMs >= LCD_INTERVAL_MS) {
     lastLcdMs = now;

@@ -105,6 +105,32 @@ router.patch('/:id', requireAdmin, wrap(async (req, res) => {
   } finally {conn.release();}
 }));
 
+// Send a desired relay state only to the current, recently seen controller.
+router.put('/:id/humidifier', requireAdmin, wrap(async (req, res) => {
+  const id = Number(req.params.id);
+  const { on } = req.body || {};
+  if (!Number.isSafeInteger(id) || id < 1 || typeof on !== 'boolean') {
+    throw new HttpError(400, 'Choose a valid room and humidifier state.');
+  }
+  const database = req.app?.locals.realtimeDatabase;
+  if (!database) throw new HttpError(503, 'Mist humidifier controls are unavailable.');
+  const { mutateRealtime } = require('../realtime-mutations');
+  const now = Date.now();
+  await mutateRealtime(database, data => {
+    const room = data.rooms?.[id];
+    const hardware = data.hardware_latest?.[id];
+    if (room?.room_no !== 101 || typeof hardware?.humidifier_on !== 'boolean' ||
+        !/^[a-f0-9]{16}$/.test(hardware.humidifier_session || '') ||
+        !(now - Number(hardware.observed_ms) <= 30000)) {
+      throw new HttpError(409, 'The mist humidifier controller is offline or unconfigured.');
+    }
+    data.humidifier_commands = { ...data.humidifier_commands,
+      [id]: { on, session: hardware.humidifier_session, requested_ms: now } };
+    return true;
+  });
+  res.status(202).json({ accepted: true });
+}));
+
 router.delete('/:id', requireAdmin, wrap(async (req, res) => {
   const classrooms = req.app?.locals.classrooms;
   if (classrooms) {

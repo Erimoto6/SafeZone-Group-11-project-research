@@ -39,7 +39,17 @@ router.get('/config', requireDeviceKey, wrap(async (req, res) => {
     }
     return [metric, { warn, limit }];
   }));
-  res.set('Cache-Control', 'no-store').json({ thresholds });
+  const session = req.query.humidifier_session;
+  let humidifierOn = false;
+  if (typeof session === 'string' && /^[a-f0-9]{16}$/.test(session)) {
+    const { findRoom101 } = require('../realtime-database');
+    const room = await findRoom101(database);
+    if (room) {
+      const command = (await database.ref('humidifier_commands').child(String(room.id)).get()).val();
+      humidifierOn = command?.session === session && command.on === true;
+    }
+  }
+  res.set('Cache-Control', 'no-store').json({ thresholds, humidifier_on: humidifierOn });
 }));
 
 router.post('/readings', requireDeviceKey, wrap(async (req, res) => {
@@ -52,6 +62,11 @@ router.post('/readings', requireDeviceKey, wrap(async (req, res) => {
   const humidifierOn = reading.humidifier_on;
   if (humidifierOn != null && typeof humidifierOn !== 'boolean') {
     throw new HttpError(400, 'Invalid mist humidifier status.');
+  }
+  const humidifierSession = reading.humidifier_session;
+  if (humidifierSession != null && (typeof humidifierOn !== 'boolean' ||
+      typeof humidifierSession !== 'string' || !/^[a-f0-9]{16}$/.test(humidifierSession))) {
+    throw new HttpError(400, 'Invalid mist humidifier controller session.');
   }
   const values = [
     measurement(reading.temperature, -40, 100),
@@ -68,7 +83,8 @@ router.post('/readings', requireDeviceKey, wrap(async (req, res) => {
     const [temperature, humidity, co2_ppm, mq135_raw] = values;
     const latest = {
       room_id: room.id, observed_ms: observedMs, temperature, humidity, co2_ppm, mq135_raw,
-      ...(typeof humidifierOn === 'boolean' ? { humidifier_on: humidifierOn } : {})
+      ...(typeof humidifierOn === 'boolean' ? { humidifier_on: humidifierOn } : {}),
+      ...(humidifierSession ? { humidifier_session: humidifierSession } : {})
     };
     await database.ref('hardware_latest').child(String(room.id)).transaction(current =>
       current && Number(current.observed_ms) >= observedMs ? undefined : latest

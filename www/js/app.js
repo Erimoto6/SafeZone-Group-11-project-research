@@ -91,7 +91,7 @@ const RANK = { normal: 0, warning: 1, exceeded: 2 };
 /* =====================================================================
    STATE
    ===================================================================== */
-const humidifierPreview = new Set();
+const humidifierRequests = new Map();
 const S = {
   role: null,                 // null | 'student' (Student / Faculty) | 'admin'
   screen: 'splash',           // splash | vWelcome | vReg1 | vReg2 | vDone | vLogin | login | home | alerts | monitor | status | settings | about
@@ -159,7 +159,7 @@ async function api(path, method = 'GET', body) {
   return data;
 }
 function signOut() {
-  humidifierPreview.clear();
+  humidifierRequests.clear();
   captureEnabled=false; formDrafts.clear(); settingsDraft=null; settingsDirty=false;
   token = ''; sessionStorage.removeItem('safezone.token');
   S.role = null; S.me = null; S.session = null; S.accounts = []; S.users = []; S.alerts = []; S.unread = 0;
@@ -558,18 +558,39 @@ function ventCard(control) {
     <div class="s-val">${on ? 'ON' : 'OFF'}</div><p class="s-note fan-count">${(cur().devices || []).filter(d => d.type === 'exhaust_fan').reduce((n,d) => n+d.quantity,0)} exhaust fan(s)</p><div class="fan-card-controls">${foot}</div></article>`;
 }
 
+function humidifierControlAvailable(hardware) {
+  return typeof hardware?.humidifier_on === 'boolean' &&
+    /^[a-f0-9]{16}$/.test(hardware.humidifier_session || '') &&
+    Date.now() - Number(hardware.observed_ms) <= 30000;
+}
+
+function pendingHumidifierRequest(room) {
+  const request = humidifierRequests.get(room.id);
+  if (!request) return null;
+  if (request.session !== room.hardware?.humidifier_session || Date.now() >= request.until ||
+      (room.hardware?.humidifier_on === request.on && room.hardware.observed_ms >= request.sentAt)) {
+    humidifierRequests.delete(room.id);
+    return null;
+  }
+  return request;
+}
+
 function humidifierCard(room) {
   const hardware = room.hardware;
   const hasStatus = typeof hardware?.humidifier_on === 'boolean';
-  const preview = !hasStatus && S.role === 'admin';
-  const on = hasStatus ? hardware.humidifier_on : humidifierPreview.has(room.id);
+  const on = hardware?.humidifier_on === true;
   const stale = hasStatus && isHardwareStale(hardware);
-  const status = stale ? 'Stale' : !hasStatus && !preview ? 'Status unavailable' : on ? 'ON' : 'OFF';
-  const style = stale ? 'stale' : on ? 'normal' : 'idle';
+  const available = humidifierControlAvailable(hardware);
+  const request = available ? pendingHumidifierRequest(room) : null;
+  const status = stale ? 'Stale' : !hasStatus ? 'Status unavailable'
+    : request ? (request.on ? 'Turning on…' : 'Turning off…') : on ? 'ON' : 'OFF';
+  const style = stale ? 'stale' : !request && on ? 'normal' : 'idle';
+  const control = S.role === 'admin' && room.name === 'Room 101'
+    ? `<button type="button" class="switch" role="switch" aria-label="Mist humidifier" aria-checked="${on}"
+        data-act="toggleHumidifier" ${!available || request?.sending ? 'disabled' : ''}><span></span></button>`
+    : '';
   return `<article class="card humidifier-card"><div class="s-head"><span class="ico ico-hum">${I.drop}</span>Mist humidifier</div>
-    <div class="humidifier-controls"><span class="chip ${style}">${status}</span>${preview
-      ? `<button type="button" class="switch" role="switch" aria-label="Mist humidifier preview" aria-checked="${on}" data-act="toggleHumidifierPreview"><span></span></button>`
-      : ''}</div></article>`;
+    <div class="humidifier-controls"><span class="chip ${style}" role="status">${status}</span>${control}</div></article>`;
 }
 
 function cards(control = false) { return `<div class="grid2">${sensorCard('temp')}${sensorCard('hum')}${sensorCard('co2')}${ventCard(control)}</div>`; }
@@ -1480,13 +1501,26 @@ Object.assign(ACTS, {
     settingsDirty=false;settingsDraft=null;
     await refreshData(); render(); toast('Changes saved to the server');
   },
-  toggleHumidifierPreview() {
+  async toggleHumidifier() {
     const room = cur();
-    if (S.role !== 'admin' || S.screen !== 'home' || typeof room.hardware?.humidifier_on === 'boolean') return;
-    if (humidifierPreview.has(room.id)) humidifierPreview.delete(room.id);
-    else humidifierPreview.add(room.id);
+    if (S.role !== 'admin' || S.screen !== 'home' || !humidifierControlAvailable(room.hardware)) return;
+    const pending = pendingHumidifierRequest(room);
+    if (pending?.sending) return;
+    const on = !(pending?.on ?? room.hardware.humidifier_on);
+    const sentAt = Date.now();
+    const request = { on, sentAt, until: sentAt + 30000, session: room.hardware.humidifier_session, sending: true };
+    humidifierRequests.set(room.id, request);
     render();
-    document.querySelector('[data-act="toggleHumidifierPreview"]')?.focus();
+    try {
+      await api('/rooms/' + encodeURIComponent(room.id) + '/humidifier', 'PUT', { on });
+      request.sending = false;
+    } catch (error) {
+      if (humidifierRequests.get(room.id) === request) humidifierRequests.delete(room.id);
+      throw error;
+    } finally {
+      render();
+      document.querySelector('[data-act="toggleHumidifier"]')?.focus();
+    }
   },
   async toggleVent() {
     await api('/simulation', 'POST', { metric: 'fan', roomIds: [Number(S.roomId)], fanOn: !S.vent.on });

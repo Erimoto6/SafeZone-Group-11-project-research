@@ -115,6 +115,7 @@ function createRealtimeClassrooms(database = realtimeDatabase()) {
         }
         data.rooms = { ...data.rooms };
         delete data.rooms[id];
+        if (data.humidifier_commands?.[id]) delete data.humidifier_commands[id];
         return true;
       });
       for (const name of ['reading_hourly','simulation_history']) {

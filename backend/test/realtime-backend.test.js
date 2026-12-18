@@ -95,6 +95,24 @@ test('Realtime Database mode signs in, updates simulation and shows a live hardw
     const simulation = await (await send('/api/simulation','GET',undefined,auth)).json();
     assert.equal(simulation.rooms[0].hardware.co2_ppm,556);
     assert.equal(simulation.rooms[0].hardware.humidifier_on,false);
+    assert.equal((await send('/api/rooms/1/humidifier','PUT',{on:true},auth)).status,409);
+    const session = 'abcdef0123456789';
+    const sendStatus = (observed_ms, humidifier_on) => send('/api/iot/readings','POST',{
+      device_id:'SZ-ROOM101', observed_ms, temperature:30.5, humidifier_on, humidifier_session:session
+    },deviceHeaders);
+    assert.equal((await sendStatus(now+1,false)).status,200);
+    assert.equal((await send('/api/rooms/1/humidifier','PUT',{on:true})).status,401);
+    assert.equal((await send('/api/rooms/1/humidifier','PUT',{on:true},auth)).status,202);
+    const readCommand = async id => (await (await send('/api/iot/config?humidifier_session='+id,'GET',undefined,deviceHeaders)).json()).humidifier_on;
+    assert.equal(await readCommand(session),true);
+    assert.equal(await readCommand('abcdef0123456780'),false);
+    assert.equal(state.hardware_latest[1].humidifier_on,false);
+    assert.equal((await sendStatus(now+2,true)).status,200);
+    assert.equal(state.hardware_latest[1].humidifier_on,true);
+    assert.equal((await send('/api/rooms/1/humidifier','PUT',{on:false},auth)).status,202);
+    assert.equal(await readCommand(session),false);
+    assert.equal((await sendStatus(now+3,false)).status,200);
+    assert.equal(state.hardware_latest[1].humidifier_on,false);
     assert.equal((await send('/api/simulation','POST',{ metric:'fan', fanOn:true, roomIds:[1] },auth)).status,200);
     assert.equal(state.rooms[1].vent_mode,'manual');
     await app.locals.simulation.advance(now+2500, startTime);
