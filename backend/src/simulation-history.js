@@ -34,15 +34,19 @@ async function readRealtime(database, {id, metric, range, from, now, cutoff, ste
  const prefix=hardware?`hardware_${id}_`:`${id}_`;
  const snapshot=await database.ref('simulation_history').orderByKey()
   .startAt(`${prefix}${cutoff}`).endAt(`${prefix}${now}`).get();
+ const rows=Object.values(snapshot.val() || {});
+ const sampleField=hardware?`${metric}_samples`:'samples';
+ const recorded=rows.filter(row=>Number(row[sampleField])>0);
+ // Preserve minute detail while the selected window contains a short hardware history.
+ const resolution=hardware && recorded.length <= 360 ? MINUTE : step;
  const buckets=new Map();
  let count=0,total=0,firstAt=Infinity,lastAt=-Infinity,min=Infinity,max=-Infinity;
- for(const row of Object.values(snapshot.val() || {})){
-  const samples=Number(hardware?row[`${metric}_samples`]:row.samples);
-  if (!Number.isFinite(samples) || samples <= 0) continue;
+ for(const row of recorded){
+  const samples=Number(row[sampleField]);
   const first=Number(hardware?row[`${metric}_first_ms`]:row.first_ms);
   const last=Number(hardware?row[`${metric}_last_ms`]:row.last_ms);
   const sum=Number(row[`${metric}_sum`]);
-  const bucket=Math.floor(Number(row.bucket_ms)/step);
+  const bucket=Math.floor(Number(row.bucket_ms)/resolution);
   const point=buckets.get(bucket) || {first:Infinity,sum:0,samples:0};
   point.first=Math.min(point.first,first);
   point.sum+=sum;
@@ -58,7 +62,7 @@ async function readRealtime(database, {id, metric, range, from, now, cutoff, ste
  const points=[...buckets].sort(([a],[b])=>a-b).map(([,point])=>({
   at:Math.min(now,Math.max(from,point.first)),value:point.sum/point.samples
  }));
- return {source:hardware?'hardware':'simulation',roomId:String(id),metric,range,from,to:now,resolutionMs:step,points,count,
+ return {source:hardware?'hardware':'simulation',roomId:String(id),metric,range,from,to:now,resolutionMs:resolution,points,count,
   firstAt:count?firstAt:null,lastAt:count?lastAt:null,
   stats:{min:count?min:null,max:count?max:null,avg:count?total/count:null}};
 }

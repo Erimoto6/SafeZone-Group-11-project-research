@@ -483,7 +483,7 @@ async function loadHistory(force=false) {
   finally {if(request===historyRequest&&token===session&&historyKey()===key){state.loading=false;state.fetchedAt=Date.now();if(S.screen==='monitor'&&S.mon.view==='history')render();}}
 }
 const historyTime = (time,range,seconds=false) => new Date(time).toLocaleString(undefined,range==='7d'?{month:'short',day:'numeric'}:range==='24h'?{month:'short',day:'numeric',hour:'numeric'}:{hour:'numeric',minute:'2-digit',...(seconds?{second:'2-digit'}:{})});
-const historyDate = time => new Date(time).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+const historyDate = (time, seconds = false) => new Date(time).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit',...(seconds?{second:'2-digit'}:{})});
 
 /* =====================================================================
    CHART (inline SVG)
@@ -801,10 +801,17 @@ function monitorView() {
   const plotFrom=times.length>1?first:Math.max(h.from,first-30000);
   const plotTo=times.length>1?last:Math.min(h.to,first+30000);
   const span=plotTo-plotFrom,plotRange=span>=48*3600000?'7d':span>=12*3600000?'24h':'6h';
+  const recordedDate = value => historyDate(value, h.lastAt - h.firstAt < 300000);
+  const coverage = h.count ? `<p class="note history-coverage">${h.count.toLocaleString()} sample${h.count===1?'':'s'} available ${h.firstAt === h.lastAt
+    ? `at ${esc(recordedDate(h.firstAt))}`
+    : `from ${esc(recordedDate(h.firstAt))} to ${esc(recordedDate(h.lastAt))}`}.</p>` : '';
   return `${head}<p class="note history-window">Selected period: ${esc(historyDate(h.from))} – ${esc(historyDate(h.to))}</p>
-    <section class="card"><div class="chart-head"><h3>${m.label} (${m.unit})</h3></div>${vals.length?'<p class="note history-coverage">Graph zoomed to the available recorded readings.</p>':''}${vals.length?chartSVG(vals,[],k,'neutral','hist',{times,from:plotFrom,to:plotTo,range:plotRange}):'<p class="empty">No saved readings in this period.</p>'}${legend(k)}</section>
+    <section class="card"><div class="chart-head"><h3>${m.label} (${m.unit})</h3></div>${coverage}${vals.length?chartSVG(vals,[],k,'neutral','hist',{times,from:plotFrom,to:plotTo,range:plotRange}):'<p class="empty">No saved readings in this period.</p>'}${legend(k)}</section>
     <div class="stats"><div class="stat"><span>Lowest</span><b>${h.count?fmt(k,h.stats.min):'—'}</b></div><div class="stat"><span>Average</span><b>${h.count?fmt(k,h.stats.avg):'—'}</b></div><div class="stat"><span>Highest</span><b>${h.count?fmt(k,h.stats.max):'—'}</b></div></div>
-    <p class="note">Saved ${h.source === 'hardware' ? 'hardware' : 'simulated'} readings, summarized by minute. ${h.count?`${h.count.toLocaleString()} sample${h.count===1?'':'s'} available from ${esc(historyDate(h.firstAt))} to ${esc(historyDate(h.lastAt))}.`:h.source === 'hardware' ? 'Waiting for the first saved hardware reading.' : 'History starts collecting after saved history is enabled on the server.'}</p>${monitoringLinks()}`;
+    <p class="note">Saved ${h.source === 'hardware' ? 'hardware' : 'simulated'} readings${h.resolutionMs === 60000
+      ? ', summarized by minute.'
+      : `, averaged into ${h.resolutionMs / 60000}-minute points.`} ${h.count ? ''
+      : h.source === 'hardware' ? 'Waiting for the first saved hardware reading.' : 'History starts collecting after saved history is enabled on the server.'}</p>${monitoringLinks()}`;
 }
 
 const DEVICE_NAMES = {exhaust_fan:'Exhaust fan',humidifier:'Mist humidifier',esp8266:'Microcontroller',temp_sensor:'Temperature sensor',hum_sensor:'Humidity sensor',co2_sensor:'CO₂ sensor',wifi:'Wi-Fi module',sms_module:'SMS module',power_meter:'Electricity meter'};
@@ -1366,7 +1373,7 @@ const ACTS = {
   },
   async metric(v) { S.mon.metric = v; render(); if(S.mon.view==='history')await loadHistory(); },
   async view(v) { S.mon.view = v; render(); if(v==='history')await loadHistory(); },
-  async range(v) { if(!['6h','24h','7d'].includes(v))return;S.mon.range = v; render(); await loadHistory(); },
+  async range(v) { if(!['6h','24h','7d'].includes(v))return;S.mon.range = v; render(); await loadHistory(true); },
   async historyRetry() {await loadHistory(true);},
   filter(v) { S.alertFilter = v; render(); },
   pw(v, el) {

@@ -231,3 +231,36 @@ test('live temperature, humidity and CO₂ create threshold alerts once per rise
     'simulation');
 
 });
+
+test('short hardware history keeps minute detail in all three ranges', async () => {
+  const { read } = require('../src/simulation-history');
+  const minute = 60000;
+  const bucket = Math.floor(Date.now() / (30 * minute)) * (30 * minute);
+  const now = bucket + 4 * minute;
+  const storeMinute = (at, value) => {
+    state.simulation_history[`hardware_1_${at}`] = {
+      room_id: 1, bucket_ms: at, first_ms: at + 3000, last_ms: at + 3000,
+      co2_first_ms: at + 3000, co2_last_ms: at + 3000,
+      co2_samples: 1, co2_sum: value, co2_min: value, co2_max: value
+    };
+  };
+  state.simulation_history = {};
+  storeMinute(bucket, 586);
+  storeMinute(bucket + minute, 600);
+  storeMinute(bucket + 2 * minute, 625);
+  const history = range => read({ roomId: 1, metric: 'co2', range }, now, app.locals.realtimeDatabase);
+  const recent = await history('6h');
+  assert.deepEqual(recent.points.map(point => point.value), [586, 600, 625]);
+  for (const range of ['24h', '7d']) {
+    const result = await history(range);
+    assert.deepEqual(result.points, recent.points);
+    assert.equal(result.count, 3);
+    assert.equal(result.resolutionMs, minute);
+  }
+
+  storeMinute(bucket - 12 * 60 * minute, 510);
+  storeMinute(bucket - 3 * 24 * 60 * minute, 470);
+  assert.equal((await history('6h')).count, 3);
+  assert.equal((await history('24h')).count, 4);
+  assert.equal((await history('7d')).count, 5);
+});

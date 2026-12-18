@@ -372,13 +372,25 @@ async function checkHardwareMonitoring(page, role) {
     .getByText('1,125 ppm', { exact:true }).waitFor();
   await page.evaluate(() => uiTest.screen('monitor'));
 
-  const route = async req => req.fulfill({ json: {
-    ...historyFixture(new URL(req.request().url())), source:'hardware'
-  } });
+  const route = async req => {
+    const data = historyFixture(new URL(req.request().url()));
+    const points = [586, 600, 625].map((value, index) => ({ at: data.to - (3 - index) * 60000, value }));
+    return req.fulfill({ json: { ...data, source:'hardware', points, count:3,
+      firstAt:points[0].at, lastAt:points[2].at, stats:{min:586,max:625,avg:604} } });
+  };
   await page.route('**/api/simulation/history?*', route);
   try {
     await page.evaluate(() => uiTest.history());
-    await page.getByText(/Saved hardware readings, summarized by minute/).waitFor();
+    for (const range of ['6h', '24h', '7d']) {
+      const button = page.locator(`[data-act=range][data-v="${range}"]`);
+      await Promise.all([page.waitForResponse(response =>
+        response.url().includes('/api/simulation/history?') && new URL(response.url()).searchParams.get('range') === range),
+      button.click()]);
+      assert.equal(await button.getAttribute('aria-pressed'), 'true');
+      await page.getByText(/Saved hardware readings, summarized by minute/).waitFor();
+      assert.match(await page.locator('.history-coverage').innerText(), /3 samples available from/);
+      assert.equal((await page.locator('.chart .line').getAttribute('d')).split(' L').length, 3);
+    }
   } finally {
     await page.unroute('**/api/simulation/history?*', route);
   }
