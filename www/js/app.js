@@ -486,7 +486,9 @@ const historyTime = (time, range, seconds = false) => new Date(time).toLocaleStr
   range === '7d' ? { month:'numeric', day:'numeric' }
     : range === '24h' ? { hour:'numeric', minute:'2-digit' }
     : { hour:'numeric', minute:'2-digit', ...(seconds ? { second:'2-digit' } : {}) });
-const historyDate = (time, seconds = false) => new Date(time).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit',...(seconds?{second:'2-digit'}:{})});
+const historyDate = (time, dateOnly) => new Date(time).toLocaleString(undefined, {
+  month:'short', day:'numeric', ...(dateOnly ? {} : { hour:'numeric', minute:'2-digit' })
+});
 
 /* =====================================================================
    CHART (inline SVG)
@@ -823,12 +825,8 @@ function monitorView() {
   const plotFrom = fullTimeline || !times.length ? h.from : Math.max(h.from, times.length > 1 ? first : first - 30000);
   const plotTo = fullTimeline || !times.length ? h.to : Math.min(h.to, times.length > 1 ? last : first + 30000);
   const timeline = { times, from:plotFrom, to:plotTo, range:r, step:h.resolutionMs };
-  const recordedDate = value => historyDate(value, h.lastAt - h.firstAt < 300000);
-  const coverage = h.count ? `<p class="note history-coverage">${h.count.toLocaleString()} sample${h.count===1?'':'s'} available ${h.firstAt === h.lastAt
-    ? `at ${esc(recordedDate(h.firstAt))}`
-    : `from ${esc(recordedDate(h.firstAt))} to ${esc(recordedDate(h.lastAt))}`}.</p>` : '';
-  return `${head}<p class="note history-window">Selected period: ${esc(historyDate(h.from))} – ${esc(historyDate(h.to))}</p>
-    <section class="card"><div class="chart-head"><h3>${m.label} (${m.unit})</h3></div>${coverage}${vals.length || fullTimeline ? chartSVG(vals,[],k,'neutral','hist',timeline) : ''}${!vals.length ? '<p class="empty">No saved readings in this period.</p>' : ''}${legend(k)}</section>
+  return `${head}<p class="note history-window" aria-label="Selected period">${esc(historyDate(h.from, r === '7d'))} – ${esc(historyDate(h.to, r === '7d'))}</p>
+    <section class="card"><div class="chart-head"><h3>${m.label} (${m.unit})</h3></div>${vals.length || fullTimeline ? chartSVG(vals,[],k,'neutral','hist',timeline) : ''}${!vals.length ? '<p class="empty">No saved readings in this period.</p>' : ''}${legend(k)}</section>
     <div class="stats"><div class="stat"><span>Lowest</span><b>${h.count?fmt(k,h.stats.min):'—'}</b></div><div class="stat"><span>Average</span><b>${h.count?fmt(k,h.stats.avg):'—'}</b></div><div class="stat"><span>Highest</span><b>${h.count?fmt(k,h.stats.max):'—'}</b></div></div>
     <p class="note">Saved ${h.source === 'hardware' ? 'hardware' : 'simulated'} readings${h.resolutionMs === 60000
       ? ', summarized by minute.'

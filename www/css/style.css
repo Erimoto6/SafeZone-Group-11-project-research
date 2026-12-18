@@ -630,7 +630,6 @@ span.f{font-size:12px;font-weight:600;color:var(--muted)}
 
 .history-window{margin:0 0 6px;font-size:11.5px}
 
-.history-coverage{margin:0 0 4px;font-size:11.5px}
 
 /* Keep textbox focus outlines inside scrollable dialogs. */
 input:not([type="checkbox"]):not([type="radio"]):focus-visible,select:focus-visible,textarea:focus-visible{outline-offset:-3px}

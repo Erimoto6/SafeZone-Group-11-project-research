@@ -251,10 +251,10 @@ function historyFixture(url){
 async function checkSavedHistory(page){
  await page.evaluate(async()=>{uiTest.setup('admin');await uiTest.screen('monitor');await uiTest.history()});
  await page.getByRole('button',{name:'CO₂',exact:true}).click();
- for(const [range,count,average] of [['6h',1,'1,000'],['24h',2,'900'],['7d',3,'800']]){
+ const waitForAverage = value => page.locator('.stat').nth(1).getByText(value, { exact:true }).waitFor();
+ for(const [range,average] of [['6h','1,000'],['24h','900'],['7d','800']]){
   await page.locator('[data-act=range][data-v="'+range+'"]').click();
-  await page.getByText(new RegExp(count+' samples? available')).waitFor();
-  assert.equal(await page.locator('.stat').nth(1).locator('b').innerText(),average);
+  await waitForAverage(average);
   const axis=await page.locator('.chart .ax').allTextContents();
   assert(axis.length>=4);
  }
@@ -263,7 +263,7 @@ async function checkSavedHistory(page){
  await page.route('**/api/simulation/history?**',fail);
  await page.locator('[data-act=range][data-v="24h"]').click();await page.getByText(/History could not load/).waitFor();
  await page.unroute('**/api/simulation/history?**',fail);
- await page.getByRole('button',{name:'Try again',exact:true}).click();await page.getByText(/2 samples available/).waitFor();
+ await page.getByRole('button',{name:'Try again',exact:true}).click();await waitForAverage('900');
  const empty=route=>route.fulfill({json:{...historyFixture(new URL(route.request().url())),points:[],count:0,firstAt:null,lastAt:null,stats:{min:null,max:null,avg:null}}});
  await page.route('**/api/simulation/history?**',empty);
  await page.locator('[data-act=range][data-v="6h"]').click();await page.getByText('No saved readings in this period.',{exact:true}).waitFor();
@@ -282,8 +282,9 @@ async function checkSavedHistory(page){
  await page.route('**/api/simulation/history?**',recent);
  for (const [range, ticks] of [['24h', 5], ['7d', 8]]) {
   await page.locator(`[data-act=range][data-v="${range}"]`).click();
-  await page.getByText(/3 samples available/).waitFor();
+  await waitForAverage('1,000');
   assert.equal(await page.locator('.chart .time-tick').count(), ticks);
+  if (range === '7d') assert.doesNotMatch(await page.locator('.history-window').innerText(), /:\d{2}/);
   assert(await page.locator('.chart .time-tick').evaluateAll(labels => {
    const bounds = labels.map(label => label.getBoundingClientRect());
    return bounds.every((label, index) => !index || bounds[index - 1].right < label.left);
@@ -295,7 +296,7 @@ async function checkSavedHistory(page){
    'recent readings stay at the right edge of the full selected timeline');
  }
  await page.locator('[data-act=range][data-v="6h"]').click();
- await page.getByText(/3 samples available/).waitFor();
+ await waitForAverage('1,000');
  const shortPath = await page.locator('.chart .line').getAttribute('d');
  assert.match(shortPath, /^M42[.]0,.* L330[.]0,/, 'the six-hour view still zooms to the readings');
  await page.unroute('**/api/simulation/history?**',recent);
@@ -308,7 +309,7 @@ async function checkSavedHistory(page){
  };
  await page.route('**/api/simulation/history?**',gap);
  await page.locator('[data-act=range][data-v="24h"]').click();
- await page.getByText(/2 samples available/).waitFor();
+ await waitForAverage('950');
  const disconnectedPath = await page.locator('.chart .line').getAttribute('d');
  assert.equal(disconnectedPath.split('M').length - 1, 2);
  assert(!disconnectedPath.includes('L'), 'the chart does not draw a line across missing readings');
@@ -426,8 +427,14 @@ async function checkHardwareMonitoring(page, role) {
       button.click()]);
       assert.equal(await button.getAttribute('aria-pressed'), 'true');
       await page.getByText(/Saved hardware readings, summarized by minute/).waitFor();
-      assert.match(await page.locator('.history-coverage').innerText(), /3 samples available from/);
+      assert.equal(await page.getByText(/samples? available/).count(), 0);
       assert.equal((await page.locator('.chart .line').getAttribute('d')).split(' L').length, 3);
+    }
+    for (const metric of ['temp','hum']) {
+      await page.locator(`[data-act=metric][data-v="${metric}"]`).click();
+      await page.getByText(/Saved hardware readings, summarized by minute/).waitFor();
+      assert.equal(await page.locator('.chart .time-tick').count(), 8);
+      assert.equal(await page.getByText(/samples? available/).count(), 0);
     }
   } finally {
     await page.unroute('**/api/simulation/history?*', route);
