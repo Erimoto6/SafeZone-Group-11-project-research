@@ -584,11 +584,16 @@ function humidifierCard(room) {
   const request = available ? pendingHumidifierRequest(room) : null;
   const status = stale ? 'Stale' : request ? (request.on ? 'Turning on…' : 'Turning off…') : on ? 'ON' : 'OFF';
   const style = stale ? 'stale' : !request && on ? 'normal' : 'idle';
-  const badge = hasStatus ? `<span class="chip ${style}" role="status">${status}</span>` : '';
-  const control = S.role === 'admin' && room.name === 'Room 101'
-    ? `<button type="button" class="switch" role="switch" aria-label="Mist humidifier" aria-checked="${on}"
-        data-act="toggleHumidifier" ${!available || request?.sending ? 'disabled' : ''}><span></span></button>`
-    : '';
+  const adminControl = S.role === 'admin' && room.name === 'Room 101';
+  const badge = hasStatus && (!adminControl || stale || request)
+    ? `<span class="chip ${style}" role="status">${status}</span>` : '';
+  const control = adminControl
+    ? `<div class="humidifier-switch">
+        <span aria-hidden="true" ${hasStatus && !on ? 'class="selected"' : ''}>OFF</span>
+        <button type="button" class="switch" role="switch" aria-label="Mist humidifier" aria-checked="${on}"
+          data-act="toggleHumidifier" ${hasStatus ? '' : 'data-state-unknown'} ${request?.sending ? 'disabled' : ''}><span></span></button>
+        <span aria-hidden="true" ${hasStatus && on ? 'class="selected"' : ''}>ON</span>
+      </div>` : '';
   return `<article class="card humidifier-card"><div class="s-head"><span class="ico ico-hum">${I.drop}</span>Mist humidifier</div>
     <div class="humidifier-controls">${badge}${control}</div></article>`;
 }
@@ -1476,7 +1481,11 @@ Object.assign(ACTS, {
   },
   async toggleHumidifier() {
     const room = cur();
-    if (S.role !== 'admin' || S.screen !== 'home' || !humidifierControlAvailable(room.hardware)) return;
+    if (S.role !== 'admin' || S.screen !== 'home' || room.name !== 'Room 101') return;
+    if (!humidifierControlAvailable(room.hardware)) {
+      toast('The mist controller is offline or needs setup.');
+      return;
+    }
     const pending = pendingHumidifierRequest(room);
     if (pending?.sending) return;
     const on = !(pending?.on ?? room.hardware.humidifier_on);

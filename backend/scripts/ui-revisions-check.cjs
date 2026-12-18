@@ -285,18 +285,24 @@ async function checkHumidifier(page) {
   await page.evaluate(() => uiTest.setup('admin'));
   const card = page.locator('.humidifier-card');
   const toggle = card.getByRole('switch', { name: 'Mist humidifier' });
-  assert(await toggle.isDisabled());
+  assert(await toggle.isEnabled());
+  assert(await card.getByText('ON', { exact: true }).isVisible());
+  assert(await card.getByText('OFF', { exact: true }).isVisible());
   assert.equal(await card.locator('[role=status]').count(), 0);
 
   const hardware = { observed_ms: Date.now(), humidifier_on: false, humidifier_session: 'abcdef1234567890' };
-  await page.evaluate(hardware => uiTest.setHardware(hardware), hardware);
   const requests = [];
   await page.route('**/api/rooms/101/humidifier', async route => {
     requests.push([route.request().method(), route.request().postDataJSON()]);
     await route.fulfill({ status: 202, json: { accepted: true } });
   });
   try {
+    await toggle.click();
+    await page.getByText('The mist controller is offline or needs setup.', { exact: true }).waitFor();
+    assert.deepEqual(requests, []);
+    await page.evaluate(hardware => uiTest.setHardware(hardware), hardware);
     assert(await toggle.isEnabled());
+    assert.equal(await card.locator('.selected').innerText(), 'OFF');
     assert.equal(await toggle.getAttribute('aria-checked'), 'false');
     await Promise.all([page.waitForResponse('**/api/rooms/101/humidifier'), toggle.click()]);
     await card.getByText('Turning on…', { exact: true }).waitFor();
@@ -305,6 +311,7 @@ async function checkHumidifier(page) {
       ...hardware, humidifier_on: true, observed_ms: Date.now()
     }), hardware);
     assert.equal(await toggle.getAttribute('aria-checked'), 'true');
+    assert.equal(await card.locator('.selected').innerText(), 'ON');
     await Promise.all([page.waitForResponse('**/api/rooms/101/humidifier'), toggle.click()]);
     await card.getByText('Turning off…', { exact: true }).waitFor();
     assert.deepEqual(requests, [['PUT', { on: true }], ['PUT', { on: false }]]);

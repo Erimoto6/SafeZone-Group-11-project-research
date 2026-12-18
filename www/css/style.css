@@ -87,7 +87,10 @@ h2{margin:0;font-size:19px;font-weight:700;letter-spacing:-.1px}
 .grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:12px;box-shadow:var(--shadow)}
 .humidifier-card{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:10px}
-.humidifier-controls{display:flex;align-items:center;gap:8px}
+.humidifier-controls{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:6px 8px}
+.humidifier-switch{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:11px;font-weight:600}
+.humidifier-switch .selected{color:var(--ink);font-weight:800}
+.humidifier-switch .switch[data-state-unknown] span{transform:translateX(10px)}
 .humidifier-controls .switch:disabled{opacity:.55;cursor:default}
 .sensor{display:flex;flex-direction:column;gap:5px;min-height:116px}
 .s-head{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:13px;font-weight:500}
