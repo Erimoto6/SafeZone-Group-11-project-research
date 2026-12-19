@@ -41,15 +41,17 @@ router.get('/config', requireDeviceKey, wrap(async (req, res) => {
   }));
   const session = req.query.humidifier_session;
   let humidifierOn = false;
+  let humidifierMode = 'manual';
   if (typeof session === 'string' && /^[a-f0-9]{16}$/.test(session)) {
     const { findRoom101 } = require('../realtime-database');
     const room = await findRoom101(database);
     if (room) {
       const command = (await database.ref('humidifier_commands').child(String(room.id)).get()).val();
-      humidifierOn = command?.session === session && command.on === true;
+      humidifierMode = !command || command.mode === 'auto' ? 'auto' : 'manual';
+      humidifierOn = humidifierMode === 'manual' && command?.session === session && command.on === true;
     }
   }
-  res.set('Cache-Control', 'no-store').json({ thresholds, humidifier_on: humidifierOn });
+  res.set('Cache-Control', 'no-store').json({ thresholds, humidifier_on: humidifierOn, humidifier_mode: humidifierMode });
 }));
 
 router.post('/readings', requireDeviceKey, wrap(async (req, res) => {
@@ -68,6 +70,10 @@ router.post('/readings', requireDeviceKey, wrap(async (req, res) => {
       typeof humidifierSession !== 'string' || !/^[a-f0-9]{16}$/.test(humidifierSession))) {
     throw new HttpError(400, 'Invalid mist humidifier controller session.');
   }
+  const humidifierMode = reading.humidifier_mode;
+  if (humidifierMode != null && (!['auto', 'manual'].includes(humidifierMode) || !humidifierSession)) {
+    throw new HttpError(400, 'Invalid mist humidifier mode.');
+  }
   const values = [
     measurement(reading.temperature, -40, 100),
     measurement(reading.humidity, 0, 100),
@@ -84,7 +90,8 @@ router.post('/readings', requireDeviceKey, wrap(async (req, res) => {
     const latest = {
       room_id: room.id, observed_ms: observedMs, temperature, humidity, co2_ppm, mq135_raw,
       ...(typeof humidifierOn === 'boolean' ? { humidifier_on: humidifierOn } : {}),
-      ...(humidifierSession ? { humidifier_session: humidifierSession } : {})
+      ...(humidifierSession ? { humidifier_session: humidifierSession } : {}),
+      ...(humidifierMode ? { humidifier_mode: humidifierMode } : {})
     };
     await database.ref('hardware_latest').child(String(room.id)).transaction(current =>
       current && Number(current.observed_ms) >= observedMs ? undefined : latest

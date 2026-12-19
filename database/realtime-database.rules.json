@@ -38,7 +38,7 @@
       "hardware_latest": {
         "$roomId": {
           ".write": "auth != null && auth.uid === root.child('device_auth/room101_uid').val() && $roomId === root.child('device_auth/room101_id').val() && root.child('core/rooms').child($roomId).child('room_no').val() === 101 && newData.exists() && (!data.child(\"observed_ms\").exists() || newData.child(\"observed_ms\").val() > data.child(\"observed_ms\").val())",
-          ".validate": "newData.hasChildren(['room_id', 'observed_ms']) && (newData.hasChild('temperature') || newData.hasChild('humidity') || newData.hasChild('co2_ppm') || newData.hasChild('mq135_raw')) && newData.hasChild('humidifier_on') === newData.hasChild('humidifier_session')",
+          ".validate": "newData.hasChildren(['room_id', 'observed_ms']) && (newData.hasChild('temperature') || newData.hasChild('humidity') || newData.hasChild('co2_ppm') || newData.hasChild('mq135_raw')) && newData.hasChild('humidifier_on') === newData.hasChild('humidifier_session') && (!newData.hasChild('humidifier_mode') || newData.hasChild('humidifier_session'))",
           "room_id": {
             ".validate": "newData.isNumber() && newData.val() === root.child('core/rooms').child($roomId).child('id').val()"
           },
@@ -59,6 +59,9 @@
           },
           "humidifier_on": {
             ".validate": "newData.isBoolean()"
+          },
+          "humidifier_mode": {
+            ".validate": "newData.val() === 'auto' || newData.val() === 'manual'"
           },
           "humidifier_session": {
             ".validate": "newData.isString() && newData.val().matches(/^[a-f0-9]{16}$/)"

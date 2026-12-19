@@ -596,8 +596,11 @@ function humidifierControlAvailable(hardware) {
 function pendingHumidifierRequest(room) {
   const request = humidifierRequests.get(room.id);
   if (!request) return null;
-  if (request.session !== room.hardware?.humidifier_session || Date.now() >= request.until ||
-      (room.hardware?.humidifier_on === request.on && room.hardware.observed_ms >= request.sentAt)) {
+  const hardware = room.hardware;
+  const confirmed = request.mode === 'auto' ? hardware?.humidifier_mode === 'auto'
+    : hardware?.humidifier_mode !== 'auto' && hardware?.humidifier_on === request.on;
+  if (request.session !== hardware?.humidifier_session || Date.now() >= request.until ||
+      (confirmed && hardware.observed_ms >= request.sentAt)) {
     humidifierRequests.delete(room.id);
     return null;
   }
@@ -611,7 +614,9 @@ function humidifierCard(room) {
   const stale = hasStatus && isHardwareStale(hardware);
   const available = humidifierControlAvailable(hardware);
   const request = available ? pendingHumidifierRequest(room) : null;
-  const status = stale ? 'Stale' : request ? (request.on ? 'Turning on…' : 'Turning off…') : on ? 'ON' : 'OFF';
+  const mode = hardware?.humidifier_mode;
+  const status = stale ? 'Stale' : request ? (request.mode === 'auto' ? 'Resuming automatic…'
+    : request.on ? 'Turning on…' : 'Turning off…') : on ? 'ON' : 'OFF';
   const style = stale ? 'stale' : !request && on ? 'normal' : 'idle';
   const adminControl = S.role === 'admin' && room.name === 'Room 101';
   const badge = hasStatus && (!adminControl || stale || request)
@@ -623,8 +628,14 @@ function humidifierCard(room) {
           data-act="toggleHumidifier" ${hasStatus ? '' : 'data-state-unknown'} ${request?.sending ? 'disabled' : ''}><span></span></button>
         <span aria-hidden="true" ${hasStatus && on ? 'class="selected"' : ''}>ON</span>
       </div>` : '';
-  return `<article class="card humidifier-card"><div class="s-head"><span class="ico ico-hum">${I.drop}</span>Mist humidifier</div>
-    <div class="humidifier-controls">${badge}${control}</div></article>`;
+  const modeLabel = available && ['auto', 'manual'].includes(mode)
+    ? `<small class="humidifier-mode">${mode === 'auto' ? 'Automatic' : 'Manual'}</small>` : '';
+  const auto = adminControl && mode !== 'auto'
+    ? `<button class="linkbtn humidifier-auto" type="button" data-act="toggleHumidifier" data-v="auto"
+       ${request?.sending ? 'disabled' : ''}>Use Automatic</button>` : '';
+  return `<article class="card humidifier-card"><div class="s-head"><span class="ico ico-hum">${I.drop}</span>
+    <div>Mist humidifier${modeLabel}</div></div>
+    <div class="humidifier-controls">${badge}${control}${auto}</div></article>`;
 }
 
 function cards(control = false) { return `<div class="grid2">${sensorCard('temp')}${sensorCard('hum')}${sensorCard('co2')}${ventCard(control)}</div>`; }
@@ -1539,7 +1550,7 @@ Object.assign(ACTS, {
     settingsDirty=false;settingsDraft=null;
     await refreshData(); render(); toast('Changes saved to the server');
   },
-  async toggleHumidifier() {
+  async toggleHumidifier(mode, button) {
     const room = cur();
     if (S.role !== 'admin' || S.screen !== 'home' || room.name !== 'Room 101') return;
     if (!humidifierControlAvailable(room.hardware)) {
@@ -1548,20 +1559,22 @@ Object.assign(ACTS, {
     }
     const pending = pendingHumidifierRequest(room);
     if (pending?.sending) return;
+    const automatic = mode === 'auto';
     const on = !(pending?.on ?? room.hardware.humidifier_on);
     const sentAt = Date.now();
-    const request = { on, sentAt, until: sentAt + 30000, session: room.hardware.humidifier_session, sending: true };
+    const request = { mode: automatic ? 'auto' : 'manual', on: automatic ? undefined : on, sentAt, until: sentAt + 30000, session: room.hardware.humidifier_session, sending: true };
     humidifierRequests.set(room.id, request);
     render();
     try {
-      await api('/rooms/' + encodeURIComponent(room.id) + '/humidifier', 'PUT', { on });
+      await api('/rooms/' + encodeURIComponent(room.id) + '/humidifier', 'PUT', automatic ? { mode: 'auto' } : { on });
       request.sending = false;
     } catch (error) {
       if (humidifierRequests.get(room.id) === request) humidifierRequests.delete(room.id);
       throw error;
     } finally {
       render();
-      document.querySelector('[data-act="toggleHumidifier"]')?.focus();
+      const selector = button?.matches('.humidifier-auto') ? '.humidifier-auto' : '.humidifier-switch button';
+      document.querySelector(selector)?.focus();
     }
   },
   async toggleVent() {

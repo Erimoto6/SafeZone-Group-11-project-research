@@ -91,6 +91,8 @@ h2{margin:0;font-size:19px;font-weight:700;letter-spacing:-.1px}
 .humidifier-switch{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:11px;font-weight:600}
 .humidifier-switch .selected{color:var(--ink);font-weight:800}
 .humidifier-switch .switch[data-state-unknown] span{transform:translateX(10px)}
+.humidifier-mode{display:block;margin-top:2px;font-size:11px;color:var(--muted)}
+.humidifier-auto{font-size:11.5px;margin-inline-start:auto}
 .humidifier-controls .switch:disabled{opacity:.55;cursor:default}
 .sensor{display:flex;flex-direction:column;gap:5px;min-height:116px}
 .s-head{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:13px;font-weight:500}

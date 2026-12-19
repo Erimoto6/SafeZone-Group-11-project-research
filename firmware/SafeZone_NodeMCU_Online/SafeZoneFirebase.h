@@ -123,6 +123,7 @@ void uploadFirebaseReading() {
   if (humidifierOutputOk && humidifierSession[0] && lastHumidifierContact) {
     data["humidifier_session"] = humidifierSession;
     data["humidifier_on"] = humidifierDemand;
+    data["humidifier_mode"] = humidifierAutomatic ? "auto" : "manual";
   }
   String body;
   serializeJson(data, body);
@@ -140,7 +141,8 @@ void pollFirebaseHumidifier() {
   firebaseMistAttemptMs = millis();
   if (!received) return;
   const char *session = command["session"] | "";
-  applyHumidifierCommand((command["on"] == true) && !strcmp(session, humidifierSession));
+  const bool automatic = command.isNull() || command["mode"] == "auto";
+  applyHumidifierCommand((command["on"] == true) && !strcmp(session, humidifierSession), automatic);
 }
 
 void serviceFirebase(unsigned long now) {

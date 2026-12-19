@@ -108,8 +108,10 @@ router.patch('/:id', requireAdmin, wrap(async (req, res) => {
 // Send a desired relay state only to the current, recently seen controller.
 router.put('/:id/humidifier', requireAdmin, wrap(async (req, res) => {
   const id = Number(req.params.id);
-  const { on } = req.body || {};
-  if (!Number.isSafeInteger(id) || id < 1 || typeof on !== 'boolean') {
+  const { on, mode } = req.body || {};
+  const automatic = mode === 'auto' && on === undefined;
+  const manual = (mode === undefined || mode === 'manual') && typeof on === 'boolean';
+  if (!Number.isSafeInteger(id) || id < 1 || (!automatic && !manual)) {
     throw new HttpError(400, 'Choose a valid room and humidifier state.');
   }
   const database = req.app?.locals.realtimeDatabase;
@@ -124,8 +126,12 @@ router.put('/:id/humidifier', requireAdmin, wrap(async (req, res) => {
         !(now - Number(hardware.observed_ms) <= 30000)) {
       throw new HttpError(409, 'The mist humidifier controller is offline or unconfigured.');
     }
+    if (automatic && !['auto', 'manual'].includes(hardware.humidifier_mode)) {
+      throw new HttpError(409, 'The mist controller needs an update for automatic mode.');
+    }
     data.humidifier_commands = { ...data.humidifier_commands,
-      [id]: { on, session: hardware.humidifier_session, requested_ms: now } };
+      [id]: { mode: automatic ? 'auto' : 'manual', on: manual && on,
+        session: hardware.humidifier_session, requested_ms: now } };
     return true;
   });
   res.status(202).json({ accepted: true });

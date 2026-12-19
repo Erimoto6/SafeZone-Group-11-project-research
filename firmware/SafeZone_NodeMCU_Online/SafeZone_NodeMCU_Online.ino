@@ -419,11 +419,17 @@ static_assert(HUMIDIFIER_PCF_PIN == -1 || (HUMIDIFIER_PCF_PIN >= 3 && HUMIDIFIER
 constexpr uint8_t HUMIDIFIER_MASK = 1 << (HUMIDIFIER_PCF_PIN < 0 ? 0 : HUMIDIFIER_PCF_PIN);
 const unsigned long HUMIDIFIER_POLL_MS = 5000UL;
 const unsigned long HUMIDIFIER_FAIL_OFF_MS = 20000UL;
+// The paper classifies humidity below 30% RH as low. A separate stop point prevents chatter.
+constexpr float MIST_ON_BELOW_RH = 30.0f;
+constexpr float MIST_OFF_AT_RH = 35.0f;
+static_assert(MIST_ON_BELOW_RH >= 0 && MIST_OFF_AT_RH <= 60 && MIST_ON_BELOW_RH < MIST_OFF_AT_RH,
+              "Set ordered mist thresholds within the normal humidity range.");
 
 char humidifierSession[17] = "";
 unsigned long lastHumidifierContact = 0;
 uint8_t ledBits = 0xFF;
 bool humidifierDemand = false;
+bool humidifierAutomatic = false;
 bool humidifierOutputOk = false;
 
 char ledStatus[13] = "LED missing";
@@ -456,8 +462,14 @@ void writeExpanderOutputs() {
 void resetHumidifierSession() {
   lastHumidifierContact = 0;
   humidifierSession[0] = '\0';
+  humidifierAutomatic = false;
   humidifierDemand = false;
   writeExpanderOutputs();
+}
+
+bool automaticMistDemand() {
+  if (!isfinite(humidityPct) || humidityPct < 0 || humidityPct >= MIST_OFF_AT_RH) return false;
+  return humidityPct < MIST_ON_BELOW_RH || humidifierDemand;
 }
 
 void serviceHumidifier(unsigned long now) {
@@ -465,6 +477,12 @@ void serviceHumidifier(unsigned long now) {
   if (WiFi.status() != WL_CONNECTED ||
       (lastHumidifierContact && now - lastHumidifierContact >= HUMIDIFIER_FAIL_OFF_MS)) {
     resetHumidifierSession();
+  } else if (humidifierAutomatic && lastHumidifierContact) {
+    const bool demand = automaticMistDemand();
+    if (demand != humidifierDemand) {
+      humidifierDemand = demand;
+      writeExpanderOutputs();
+    }
   }
 }
 
@@ -494,12 +512,13 @@ bool ensureHumidifierSession() {
   return true;
 }
 
-void applyHumidifierCommand(bool on) {
+void applyHumidifierCommand(bool on, bool automatic) {
   // A response arriving after a local disconnect timeout cannot revive an old command.
   serviceHumidifier(millis());
   if (!humidifierSession[0]) return;
   lastHumidifierContact = millis();
-  humidifierDemand = on;
+  humidifierAutomatic = automatic;
+  humidifierDemand = automatic ? automaticMistDemand() : on;
   writeExpanderOutputs();
 }
 
@@ -539,7 +558,7 @@ void refreshOnlineLimits(unsigned long now) {
     JsonDocument json;
     if (!deserializeJson(json, http.getString())) {
       if (HUMIDIFIER_PCF_PIN >= 0 && json["humidifier_on"].is<bool>()) {
-        applyHumidifierCommand(json["humidifier_on"].as<bool>());
+        applyHumidifierCommand(json["humidifier_on"].as<bool>(), json["humidifier_mode"] == "auto");
       }
       applyOnlineLimits(json["thresholds"], "warn", "limit");
     }
@@ -578,6 +597,7 @@ void uploadReading() {
     if (humidifierOutputOk && humidifierSession[0] && lastHumidifierContact) {
       body += "\"humidifier_session\":\"" + String(humidifierSession) + "\",";
       body += "\"humidifier_on\":" + String(humidifierDemand ? "true" : "false") + ",";
+      body += "\"humidifier_mode\":\"" + String(humidifierAutomatic ? "auto" : "manual") + "\",";
     }
   }
   body += "\"device_id\":\"" + String(cfg.deviceId) + "\",";

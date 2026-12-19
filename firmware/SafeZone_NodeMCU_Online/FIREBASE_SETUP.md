@@ -32,3 +32,8 @@ In direct mode, the LCD's top line reports the Firebase connection. `FB: Reading
 
 
 The bottom LCD line can show `LED? 0xNN` when the configured LED controller address does not respond and the sketch finds one other possible expander address. Confirm that address belongs to the external LED module before setting `PCF8574_ADDR` to it. If the display shows `LED missing`, check the external expander's power, ground and I²C wiring with the board powered off. `LED addrs?` means more than one possible address responded. The LCD backpack has its own address, `0x27`.
+
+
+## Use Automatic or Manual mist control
+
+Publish the current database rules before uploading the firmware with a configured mist relay. Automatic mist turns on below 30% relative humidity and turns off at 35% to avoid rapid switching. An admin can tap the mist switch while it is in Automatic to take manual control, then use **Use Automatic** to hand control back. The dashboard shows the mode and output acknowledged by the controller. The controller turns off the relay when it loses contact, and a previous manual ON command cannot restart it in a new session.

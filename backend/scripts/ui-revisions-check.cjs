@@ -346,7 +346,7 @@ async function checkHumidifier(page) {
   assert(await card.getByText('OFF', { exact: true }).isVisible());
   assert.equal(await card.locator('[role=status]').count(), 0);
 
-  const hardware = { observed_ms: Date.now(), humidifier_on: false, humidifier_session: 'abcdef1234567890' };
+  const hardware = { observed_ms: Date.now(), humidifier_on: false, humidifier_session: 'abcdef1234567890', humidifier_mode: 'auto' };
   const requests = [];
   await page.route('**/api/rooms/101/humidifier', async route => {
     requests.push([route.request().method(), route.request().postDataJSON()]);
@@ -359,18 +359,30 @@ async function checkHumidifier(page) {
     await page.evaluate(hardware => uiTest.setHardware(hardware), hardware);
     assert(await toggle.isEnabled());
     assert.equal(await card.locator('.selected').innerText(), 'OFF');
+    assert(await card.getByText('Automatic', { exact: true }).isVisible());
     assert.equal(await toggle.getAttribute('aria-checked'), 'false');
     await Promise.all([page.waitForResponse('**/api/rooms/101/humidifier'), toggle.click()]);
     await card.getByText('Turning on…', { exact: true }).waitFor();
     assert.deepEqual(requests, [['PUT', { on: true }]]);
     await page.evaluate(hardware => uiTest.setHardware({
-      ...hardware, humidifier_on: true, observed_ms: Date.now()
+      ...hardware, humidifier_on: true, humidifier_mode: 'manual', observed_ms: Date.now()
     }), hardware);
     assert.equal(await toggle.getAttribute('aria-checked'), 'true');
     assert.equal(await card.locator('.selected').innerText(), 'ON');
     await Promise.all([page.waitForResponse('**/api/rooms/101/humidifier'), toggle.click()]);
     await card.getByText('Turning off…', { exact: true }).waitFor();
     assert.deepEqual(requests, [['PUT', { on: true }], ['PUT', { on: false }]]);
+    assert(await card.getByText('Manual', { exact: true }).isVisible());
+    await page.evaluate(hardware => uiTest.setHardware({
+      ...hardware, humidifier_mode: 'manual', observed_ms: Date.now()
+    }), hardware);
+    await Promise.all([page.waitForResponse('**/api/rooms/101/humidifier'),
+      card.getByRole('button', { name: 'Use Automatic' }).click()]);
+    await card.getByText('Resuming automatic…', { exact: true }).waitFor();
+    assert.deepEqual(requests.at(-1), ['PUT', { mode: 'auto' }]);
+    await page.evaluate(hardware => uiTest.setHardware({ ...hardware, observed_ms: Date.now() }), hardware);
+    assert.equal(await card.getByText('Resuming automatic…', { exact: true }).count(), 0);
+    assert(await card.getByText('Automatic', { exact: true }).isVisible());
   } finally {
     await page.unroute('**/api/rooms/101/humidifier');
   }

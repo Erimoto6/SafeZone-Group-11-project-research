@@ -117,6 +117,21 @@ test('Realtime Database mode signs in, updates simulation and shows a live hardw
     assert.equal(await readCommand(session),false);
     assert.equal((await sendStatus(now+3,false)).status,200);
     assert.equal(state.hardware_latest[1].humidifier_on,false);
+    const mistRequest = state => send('/api/rooms/1/humidifier','PUT',state,auth);
+    assert.equal((await mistRequest({mode:'auto'})).status,409);
+    const statusWithMode = await send('/api/iot/readings','POST',{
+      device_id:'SZ-ROOM101', observed_ms:now+4, humidity:28,
+      humidifier_on:false, humidifier_session:session, humidifier_mode:'manual'
+    },deviceHeaders);
+    assert.equal(statusWithMode.status,200);
+    assert.equal((await mistRequest({mode:'auto',on:true})).status,400);
+    assert.equal((await mistRequest({mode:'auto'})).status,202);
+    assert.equal(state.humidifier_commands[1].mode,'auto');
+    const automatic = await send('/api/iot/config?humidifier_session='+session,'GET',undefined,deviceHeaders);
+    assert.equal((await automatic.json()).humidifier_mode,'auto');
+    assert.equal((await mistRequest({on:false})).status,202);
+    assert.equal(state.humidifier_commands[1].mode,'manual');
+    assert.equal(await readCommand(session),false);
     assert.equal((await send('/api/simulation','POST',{ metric:'fan', fanOn:true, roomIds:[1] },auth)).status,200);
     assert.equal(state.rooms[1].vent_mode,'manual');
     await app.locals.simulation.advance(now+2500, startTime);
