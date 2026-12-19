@@ -36,4 +36,4 @@ The bottom LCD line can show `LED? 0xNN` when the configured LED controller addr
 
 ## Use Automatic or Manual mist control
 
-Publish the current database rules before uploading the firmware with a configured mist relay. Automatic mist turns on below 30% relative humidity and turns off at 35% to avoid rapid switching. An admin can tap the mist switch while it is in Automatic to take manual control, then use **Use Automatic** to hand control back. The dashboard shows the mode and output acknowledged by the controller. The controller turns off the relay when it loses contact, and a previous manual ON command cannot restart it in a new session.
+Publish the current database rules before uploading the firmware with a configured mist relay. Automatic mist turns on below 30% relative humidity and turns off at 35% to avoid rapid switching. An admin can tap the mist switch while it is in Automatic to take manual control, then tap the same switch again to return to Automatic. The dashboard shows the mode and output acknowledged by the controller. The controller turns off the relay when it loses contact, and a previous manual ON command cannot restart it in a new session.
