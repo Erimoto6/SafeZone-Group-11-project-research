@@ -634,17 +634,16 @@ int co2Severity() {
   return readingSeverity(co2Ppm, limits.warn, limits.limit);
 }
 
-const char* indicatorLabel = "";
-
-const char* co2Status(int severity) {
-  if (useMq135()) return "";
+const char* co2Status() {
+  if (useMq135()) return "N/A";
   if (!co2Ready) return "WARMUP";
+  const int severity = co2Severity();
   if (severity < 0) return "ERROR";
   const char* labels[] = { "GOOD", "WARNING", "CRITICAL" };
   return labels[severity];
 }
 
-void updateStatusIndicators() {
+void updateCO2LED() {
   const int co2Level = co2Severity();
   if (co2Level == 2 && !criticalLatched) {
     criticalLatched = true;
@@ -654,23 +653,14 @@ void updateStatusIndicators() {
   }
 
   int worst = co2Level;
-  indicatorLabel = co2Status(co2Level);
   if (hasOnlineLimits) {
-    const float readings[] = { temperatureC, humidityPct };
-    const char* labels[][3] = {
-      { "TEMP WARN", "TEMP LIMIT" },
-      { "HUM WARN", "HUM LIMIT" }
-    };
-    for (int i = TEMP_INDEX; i <= HUM_INDEX; i++) {
-      if (!isfinite(readings[i])) continue;
-      const int severity = readingSeverity(readings[i], onlineLimits[i].warn, onlineLimits[i].limit);
-      if (severity > worst) {
-        worst = severity;
-        if (severity > 0) indicatorLabel = labels[i][severity - 1];
-      }
-    }
+    if (isfinite(temperatureC))
+      worst = max(worst, readingSeverity(temperatureC, onlineLimits[TEMP_INDEX].warn, onlineLimits[TEMP_INDEX].limit));
+    if (isfinite(humidityPct))
+      worst = max(worst, readingSeverity(humidityPct, onlineLimits[HUM_INDEX].warn, onlineLimits[HUM_INDEX].limit));
   }
-  ledBits = worst < 0 ? 0xFF : byte(0xFF & ~(1 << worst));
+  const byte bits = worst < 0 ? 0xFF : byte(0xFF & ~(1 << worst));
+  ledBits = bits;
   writeExpanderOutputs();
 }
 
@@ -687,9 +677,8 @@ void updateLCD() {
   String t = isnan(temperatureC) ? "--" : String(temperatureC, 1);
   String h = isnan(humidityPct) ? "--" : String(humidityPct, 0);
   lcdLine(2, "Temp:" + t + "C Hum:" + h + "%");
-  const String air = useMq135() ? "MQ135:" + String(mq135Raw)
-    : "CO2:" + (co2Ppm < 0 ? String("--") : String(co2Ppm));
-  lcdLine(3, air + " " + (ledOk ? indicatorLabel : ledStatus));
+  if (useMq135()) lcdLine(3, "MQ135:" + String(mq135Raw) + " LED:OFF");
+  else lcdLine(3, "CO2:" + (co2Ppm < 0 ? String("--") : String(co2Ppm)) + " " + (ledOk ? String(co2Status()) : String(ledStatus)));
 }
 
 // ------------------------- SETUP / LOOP ------------------------------
@@ -772,7 +761,7 @@ void loop() {
   if (now - lastAirMs >= AIR_INTERVAL_MS) {
     lastAirMs = now;
     readAirSensor();
-    updateStatusIndicators();
+    updateCO2LED();
   }
 
   processTemperature();
