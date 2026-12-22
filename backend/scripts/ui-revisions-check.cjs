@@ -366,8 +366,10 @@ async function checkHumidifier(page) {
     assert.equal(await card.locator('.selected').innerText(), 'OFF');
     assert(await card.getByText('Automatic', { exact: true }).isVisible());
     assert.equal(await toggle.getAttribute('aria-checked'), 'false');
+    assert.equal(await card.locator('.chip[role=status]').innerText(), 'OFF');
     await tap();
     await card.getByText('Turning on…', { exact: true }).waitFor();
+    assert.equal(await card.locator('.chip[role=status]').innerText(), 'OFF');
     assert(await toggle.isDisabled());
     await toggle.dispatchEvent('click');
     assert.deepEqual(requests, [['PUT', { on: true }]]);
@@ -375,6 +377,7 @@ async function checkHumidifier(page) {
     await report('manual', true);
     assert.equal(await toggle.getAttribute('aria-checked'), 'true');
     assert.equal(await card.locator('.selected').innerText(), 'ON');
+    assert.equal(await card.locator('.chip[role=status]').innerText(), 'ON');
     assert(await card.getByText('Manual', { exact: true }).isVisible());
     assert.equal(await card.getByRole('button', { name: 'Use Automatic' }).count(), 0);
     await tap();
@@ -382,6 +385,7 @@ async function checkHumidifier(page) {
     assert.deepEqual(requests.at(-1), ['PUT', { mode: 'auto' }]);
 
     await report('auto', true);
+    assert.equal(await card.locator('.chip[role=status]').innerText(), 'ON');
     assert.equal(await card.getByText('Resuming automatic…', { exact: true }).count(), 0);
     await tap();
     await card.getByText('Turning off…', { exact: true }).waitFor();

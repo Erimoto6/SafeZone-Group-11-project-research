@@ -615,12 +615,12 @@ function humidifierCard(room) {
   const available = humidifierControlAvailable(hardware);
   const request = available ? pendingHumidifierRequest(room) : null;
   const mode = hardware?.humidifier_mode;
-  const status = stale ? 'Stale' : request ? (request.mode === 'auto' ? 'Resuming automatic…'
-    : request.on ? 'Turning on…' : 'Turning off…') : on ? 'ON' : 'OFF';
-  const style = stale ? 'stale' : !request && on ? 'normal' : 'idle';
+  const status = stale ? 'Stale' : on ? 'ON' : 'OFF';
+  const style = stale ? 'stale' : on ? 'normal' : 'idle';
   const adminControl = S.role === 'admin' && room.name === 'Room 101';
-  const badge = hasStatus && (!adminControl || stale || request)
-    ? `<span class="chip ${style}" role="status">${status}</span>` : '';
+  const badge = hasStatus ? `<span class="chip ${style}" role="status">${status}</span>` : '';
+  const progress = request ? `<small class="humidifier-mode" role="status">${request.mode === 'auto'
+    ? 'Resuming automatic…' : request.on ? 'Turning on…' : 'Turning off…'}</small>` : '';
   const control = adminControl
     ? `<div class="humidifier-switch">
         <span aria-hidden="true" ${hasStatus && !on ? 'class="selected"' : ''}>OFF</span>
@@ -632,7 +632,7 @@ function humidifierCard(room) {
   const modeLabel = available && ['auto', 'manual'].includes(mode)
     ? `<small class="humidifier-mode">${mode === 'auto' ? 'Automatic' : 'Manual'}</small>` : '';
   return `<article class="card humidifier-card"><div class="s-head"><span class="ico ico-hum">${I.drop}</span>
-    <div>Mist humidifier${modeLabel}</div></div>
+    <div>Mist humidifier${modeLabel}${progress}</div></div>
     <div class="humidifier-controls">${badge}${control}</div></article>`;
 }
 

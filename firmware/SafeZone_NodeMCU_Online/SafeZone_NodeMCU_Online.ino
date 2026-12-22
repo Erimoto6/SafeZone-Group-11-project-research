@@ -488,7 +488,9 @@ void serviceHumidifier(unsigned long now) {
 
 const char ONLINE_BASE[] = "https://safezone-group-11-project-research.onrender.com";
 struct Limits { float warn; float limit; };
-Limits onlineLimits[3];
+enum MetricIndex { TEMP_INDEX, HUM_INDEX, CO2_INDEX, METRIC_COUNT };
+constexpr Limits DEFAULT_CO2_LIMITS{1000, 1200};
+Limits onlineLimits[METRIC_COUNT];
 bool hasOnlineLimits = false;
 unsigned long lastSettingsAttempt = 0;
 
@@ -524,8 +526,8 @@ void applyHumidifierCommand(bool on, bool automatic) {
 
 void applyOnlineLimits(JsonVariantConst thresholds, const char *warnKey, const char *limitKey) {
   const char *metrics[] = { "temp", "hum", "co2" };
-  Limits updated[3];
-  for (int i = 0; i < 3; i++) {
+  Limits updated[METRIC_COUNT];
+  for (int i = 0; i < METRIC_COUNT; i++) {
     auto row = thresholds[metrics[i]];
     if (!row[warnKey].is<float>() || !row[limitKey].is<float>()) return;
     updated[i] = { row[warnKey].as<float>(), row[limitKey].as<float>() };
@@ -620,35 +622,44 @@ void uploadReading() {
 }
 
 // ------------------------- LCD ---------------------------------------
+int readingSeverity(float value, float warn, float limit) {
+  if (value >= limit) return 2;
+  if (value >= warn) return 1;
+  return 0;
+}
+
+int co2Severity() {
+  if (useMq135() || !co2Ready || co2Ppm < 400 || co2Ppm > 5000) return -1;
+  const Limits &limits = hasOnlineLimits ? onlineLimits[CO2_INDEX] : DEFAULT_CO2_LIMITS;
+  return readingSeverity(co2Ppm, limits.warn, limits.limit);
+}
+
 const char* co2Status() {
   if (useMq135()) return "N/A";
   if (!co2Ready) return "WARMUP";
-  if (co2Ppm < 400 || co2Ppm > 5000) return "ERROR";
-  if (co2Ppm < 800) return "GOOD";
-  if (co2Ppm < 1000) return "WARNING";
-  return "CRITICAL";
+  const int severity = co2Severity();
+  if (severity < 0) return "ERROR";
+  const char* labels[] = { "GOOD", "WARNING", "CRITICAL" };
+  return labels[severity];
 }
 
 void updateCO2LED() {
-  byte bits = 0xFF;
-  if (!useMq135() && co2Ready && co2Ppm >= 400 && co2Ppm <= 5000) {
-    bits = co2Ppm < 800 ? 0xFE : (co2Ppm < 1000 ? 0xFD : 0xFB);
-    if (co2Ppm >= 1000 && !criticalLatched) {
-      criticalLatched = true;
-      criticalPending = "SafeZone CRITICAL CO2: " + String(co2Ppm) + " ppm. Ventilation required.";
-    } else if (co2Ppm <= 800) criticalLatched = false;
+  const int co2Level = co2Severity();
+  if (co2Level == 2 && !criticalLatched) {
+    criticalLatched = true;
+    criticalPending = "SafeZone CRITICAL CO2: " + String(co2Ppm) + " ppm. Ventilation required.";
+  } else if (co2Level == 0) {
+    criticalLatched = false;
   }
+
+  int worst = co2Level;
   if (hasOnlineLimits) {
-    const float readings[] = { temperatureC, humidityPct, (!useMq135() && co2Ready) ? float(co2Ppm) : NAN };
-    int worst = -1;
-    for (int i = 0; i < 3; i++) {
-      const float value = readings[i];
-      if (!isfinite(value) || (i == 2 && (value < 400 || value > 5000))) continue;
-      const int severity = value >= onlineLimits[i].limit ? 2 : value >= onlineLimits[i].warn ? 1 : 0;
-      if (severity > worst) worst = severity;
-    }
-    bits = worst < 0 ? 0xFF : byte(0xFF & ~(1 << worst));
+    if (isfinite(temperatureC))
+      worst = max(worst, readingSeverity(temperatureC, onlineLimits[TEMP_INDEX].warn, onlineLimits[TEMP_INDEX].limit));
+    if (isfinite(humidityPct))
+      worst = max(worst, readingSeverity(humidityPct, onlineLimits[HUM_INDEX].warn, onlineLimits[HUM_INDEX].limit));
   }
+  const byte bits = worst < 0 ? 0xFF : byte(0xFF & ~(1 << worst));
   ledBits = bits;
   writeExpanderOutputs();
 }
